@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 GITHUB_API_BASE = "https://api.github.com"
+WIN_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
 def scrub_secrets(text: str) -> str:
@@ -125,6 +126,7 @@ def run_git_command(
             text=True,
             errors="replace",
             timeout=timeout,
+            creationflags=WIN_NO_WINDOW,
         )
         out = scrub_secrets(proc.stdout or "")
         err = scrub_secrets(proc.stderr or "")
@@ -259,6 +261,7 @@ def verify_github_account(github_token: str = "") -> Dict:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=4,
+                creationflags=WIN_NO_WINDOW,
             )
             data = json.loads(out)
             if isinstance(data, dict) and data.get("login"):
@@ -304,6 +307,7 @@ def fetch_user_github_repos(github_token: str = "") -> Dict:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=6,
+                creationflags=WIN_NO_WINDOW,
             )
             raw_items = json.loads(out)
         except Exception:

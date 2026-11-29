@@ -420,6 +420,40 @@ class TestAiderStudio(unittest.TestCase):
             self.assertEqual(mode_fb, "browser")
             wb_mock.assert_called_once_with("http://127.0.0.1:8765")
 
+    def test_windows_exe_launcher_binary_and_sources(self):
+        import struct
+
+        repo_root = Path(__file__).resolve().parents[2]
+        exe_path = repo_root / "BOITIER-CODE.exe"
+        self.assertTrue(exe_path.is_file())
+
+        data = exe_path.read_bytes()
+        self.assertGreater(len(data), 50_000)
+        self.assertLess(len(data), 1_000_000)
+        self.assertEqual(data[:2], b"MZ")
+
+        pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+        self.assertEqual(data[pe_offset : pe_offset + 4], b"PE\x00\x00")
+
+        machine = struct.unpack_from("<H", data, pe_offset + 4)[0]
+        self.assertEqual(machine, 0x8664)  # AMD64 / Windows 64-bit
+
+        opt_offset = pe_offset + 24
+        pe_magic = struct.unpack_from("<H", data, opt_offset)[0]
+        self.assertEqual(pe_magic, 0x20B)  # PE32+
+        subsystem = struct.unpack_from("<H", data, opt_offset + 68)[0]
+        self.assertEqual(subsystem, 2)  # IMAGE_SUBSYSTEM_WINDOWS_GUI (zéro fenêtre noire)
+
+        # Vérifie que l'icône PNG haute résolution est bien intégrée dans les ressources .rsrc
+        self.assertIn(b"\x89PNG\r\n\x1a\n", data)
+
+        # Vérifie que les sources C/RC et les fichiers .bat de sécurité sont bien conservés à côté
+        self.assertTrue((repo_root / "aider/studio/launcher/boitier_launcher.c").is_file())
+        self.assertTrue((repo_root / "aider/studio/launcher/boitier_launcher.rc").is_file())
+        self.assertTrue((repo_root / "Lancer_BOITIER-CODE.bat").is_file())
+        self.assertTrue((repo_root / "Lancer_BOITIER-CODE_Navigateur.bat").is_file())
+        self.assertTrue((repo_root / "Creer_Raccourci_Bureau.bat").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

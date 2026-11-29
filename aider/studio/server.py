@@ -464,6 +464,25 @@ def create_server(
     return StudioHTTPServer((host, actual_port), StudioRequestHandler, bridge)
 
 
+def _ensure_gui_streams_and_install_marker() -> None:
+    """Protège sys.stdout/stderr sous pythonw.exe et mémorise le dossier d'installation."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    try:
+        cfg_dir = Path.home() / ".boitier-code"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        install_root = Path(__file__).resolve().parents[2]
+        (cfg_dir / "install_dir.txt").write_text(str(install_root), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def launch_studio(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -471,10 +490,7 @@ def launch_studio(
     root: Optional[str] = None,
     app_mode: bool = True,
 ) -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    _ensure_gui_streams_and_install_marker()
 
     display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     if open_browser and _is_studio_already_running(host, port):

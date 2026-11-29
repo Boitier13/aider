@@ -22,6 +22,8 @@ from .github_sync import (
     verify_github_account,
 )
 
+WIN_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
 PROVIDER_ENV_MAP = {
     "groq": "GROQ_API_KEY",
     "gemini": "GEMINI_API_KEY",
@@ -378,6 +380,7 @@ class AiderStudioBridge:
                     cwd=str(base),
                     stderr=subprocess.DEVNULL,
                     text=True,
+                    creationflags=WIN_NO_WINDOW,
                 ).strip()
                 if out:
                     return Path(out).resolve()
@@ -553,6 +556,7 @@ class AiderStudioBridge:
                 cwd=str(self.root),
                 stderr=subprocess.DEVNULL,
                 text=True,
+                creationflags=WIN_NO_WINDOW,
             )
             return True
         except Exception:
@@ -567,6 +571,7 @@ class AiderStudioBridge:
                 cwd=str(self.root),
                 stderr=subprocess.DEVNULL,
                 text=True,
+                creationflags=WIN_NO_WINDOW,
             ).strip()
         except Exception:
             return ""
@@ -580,6 +585,7 @@ class AiderStudioBridge:
                     cwd=str(self.root),
                     stderr=subprocess.DEVNULL,
                     text=True,
+                    creationflags=WIN_NO_WINDOW,
                 )
                 for line in out.splitlines():
                     clean = line.strip()
@@ -626,6 +632,7 @@ class AiderStudioBridge:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 errors="replace",
+                creationflags=WIN_NO_WINDOW,
             )
             if working_diff.strip():
                 return {
@@ -640,6 +647,7 @@ class AiderStudioBridge:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 errors="replace",
+                creationflags=WIN_NO_WINDOW,
             )
             return {
                 "source": "head",
@@ -660,6 +668,7 @@ class AiderStudioBridge:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 errors="replace",
+                creationflags=WIN_NO_WINDOW,
             )
             commits = []
             for idx, line in enumerate(out.splitlines()):
@@ -952,6 +961,7 @@ class AiderStudioBridge:
                     cwd=str(self.root),
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    creationflags=WIN_NO_WINDOW,
                 )
             self.session_commits.discard(latest["hash"])
             msg = f"La modification « {latest['message']} » a bien été annulée."
