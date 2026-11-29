@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Lanceur direct en 1 clic pour l'interface BOITIER-CODE."""
+"""Lanceur direct en 1 clic pour l'application BOITIER-CODE."""
 
 import sys
+from pathlib import Path
 
-from aider.studio import main
+ROOT_DIR = Path(__file__).resolve().parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from aider.studio import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(main())

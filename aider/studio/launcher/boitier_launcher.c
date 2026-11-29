@@ -322,39 +322,35 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
         return 1;
     }
 
+    wchar_t setup_script[PATH_BUF_LEN];
+    _snwprintf(
+        setup_script, PATH_BUF_LEN - 1, L"%s\\aider\\studio\\setup_deps.py", app_dir
+    );
+    setup_script[PATH_BUF_LEN - 1] = L'\0';
+
     wchar_t check_deps_cmd[CMD_BUF_LEN];
     DWORD deps_code = 1;
     _snwprintf(
-        check_deps_cmd, CMD_BUF_LEN - 1, L"%s -c \"import litellm, git\"", py_console
+        check_deps_cmd, CMD_BUF_LEN - 1, L"%s \"%s\" --check", py_console, setup_script
     );
     check_deps_cmd[CMD_BUF_LEN - 1] = L'\0';
 
-    if (!run_command_wait(check_deps_cmd, app_dir, TRUE, 20000, &deps_code) || deps_code != 0) {
+    if (!run_command_wait(check_deps_cmd, app_dir, TRUE, 30000, &deps_code) || deps_code != 0) {
         wchar_t setup_cmd[CMD_BUF_LEN];
         DWORD setup_code = 1;
-        _snwprintf(
-            setup_cmd,
-            CMD_BUF_LEN - 1,
-            L"cmd.exe /c \"chcp 65001 >nul & title Installation initiale de BOITIER-CODE & "
-            L"echo ============================================================== & "
-            L"echo   Premiere utilisation sur cet ordinateur : & "
-            L"echo   Installation automatique des composants internes... & "
-            L"echo   (Cette operation n'a lieu qu'une seule fois, patientez...) & "
-            L"echo ============================================================== & "
-            L"%s -m pip install --no-cache-dir --disable-pip-version-check -e \"%s\"\"",
-            py_console,
-            app_dir
-        );
+        _snwprintf(setup_cmd, CMD_BUF_LEN - 1, L"%s \"%s\"", py_console, setup_script);
         setup_cmd[CMD_BUF_LEN - 1] = L'\0';
 
-        if (!run_command_wait(setup_cmd, app_dir, FALSE, INFINITE, &setup_code) || setup_code != 0) {
+        if (!run_command_wait(setup_cmd, app_dir, FALSE, INFINITE, &setup_code)) {
             MessageBoxW(
                 NULL,
-                L"L'installation initiale des composants n'a pas pu se terminer.\n"
-                L"Vérifiez votre connexion Internet puis relancez BOITIER-CODE.exe.",
+                L"Impossible de lancer le programme d'installation initiale.",
                 L"BOITIER-CODE",
                 MB_OK | MB_ICONERROR
             );
+            return 1;
+        }
+        if (setup_code != 0) {
             return 1;
         }
     }
