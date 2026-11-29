@@ -346,8 +346,8 @@ class AiderStudioBridge:
         raw_mode = self.settings.get("mode", "code")
         self.mode = "ask" if raw_mode == "ask" else "code"
         self.model_name = self.settings.get("model", "groq/llama-3.3-70b-versatile")
-        self.theme = self.settings.get("theme", "light")
-        self.font = self.settings.get("font", "inter")
+        self.theme = self.settings.get("theme", "vscode-dark")
+        self.font = self.settings.get("font", "vscode")
         self.chat_language = self.settings.get("chat_language", "fr")
         self.auto_fallback = bool(self.settings.get("auto_fallback", True))
         self.deep_planning = self.settings.get("deep_planning", "auto")
@@ -397,7 +397,7 @@ class AiderStudioBridge:
         return {
             "role": "assistant",
             "content": (
-                f"Bienvenue sur **BOITIER-CODE**. Votre projet « {proj} » est prêt "
+                f"Bienvenue sur BOITIER-CODE. Votre projet « {proj} » est prêt "
                 f"({files_count} fichiers détectés).\n"
                 "Sélectionnez à gauche les fichiers concernés, puis décrivez simplement "
                 "en français ce que vous souhaitez créer ou modifier."
@@ -753,11 +753,11 @@ class AiderStudioBridge:
         return {"ok": True, "model": clean}
 
     def update_preferences(self, payload: Dict) -> Dict:
-        if payload.get("theme") in ("dark", "light"):
+        if payload.get("theme") in ("dark", "light", "vscode-light", "vscode-dark"):
             self.theme = payload["theme"]
             self.settings["theme"] = self.theme
 
-        if payload.get("font") in ("inter", "georgia", "sans", "serif"):
+        if payload.get("font") in ("inter", "vscode", "georgia", "sans", "serif"):
             self.font = payload["font"]
             self.settings["font"] = self.font
 
@@ -1573,7 +1573,7 @@ class AiderStudioBridge:
             "body {\n"
             "  font-family: Inter, system-ui, sans-serif;\n"
             "  margin: 0;\n"
-            "  padding: 48px 24px;\n"
+            "  padding: 40px 20px;\n"
             "  background: #f8fafc;\n"
             "  color: #0f172a;\n"
             "}\n\n"
@@ -1583,7 +1583,19 @@ class AiderStudioBridge:
             "  background: #ffffff;\n"
             "  border: 1px solid #e2e8f0;\n"
             "  border-radius: 14px;\n"
-            "  padding: 32px;\n"
+            "  padding: 28px;\n"
+            "}\n\n"
+            "@media (max-width: 480px) {\n"
+            "  body {\n"
+            "    padding: 16px 12px;\n"
+            "  }\n"
+            "  .container {\n"
+            "    padding: 20px 16px;\n"
+            "    border-radius: 12px;\n"
+            "  }\n"
+            "  h1 {\n"
+            "    font-size: 1.4rem;\n"
+            "  }\n"
             "}\n"
         )
         (target_dir / "index.html").write_text(starter_html, encoding="utf-8")

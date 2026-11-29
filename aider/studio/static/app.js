@@ -1,4 +1,4 @@
-/* Client web BOITIER-CODE — Interface professionnelle, légère et sans dépendance externe */
+/* Client web BOITIER-CODE — Interface style Visual Studio Code, légère et sans dépendance externe */
 
 let appState = null;
 let isSending = false;
@@ -6,14 +6,31 @@ let toastTimer = null;
 let cachedGithubRepos = [];
 let previewInitialized = false;
 
-const ICON_SUN =
-  '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>';
+/* État de l'explorateur par dossiers et de l'aperçu mobile */
+let explorerTreeMode = true;
+let openFolders = new Set();
+let lastTreeProjectPath = "";
+let previewDevice = "desktop";
+let previewLandscape = false;
 
-const ICON_MOON =
-  '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+const VALID_THEMES = ["light", "dark", "vscode-light", "vscode-dark"];
+const VALID_FONTS = ["inter", "vscode", "georgia", "sans", "serif"];
+
+const THEME_LABELS = {
+  light: "BOITIER-CODE Clair",
+  dark: "BOITIER-CODE Sombre",
+  "vscode-light": "VS Code Clair",
+  "vscode-dark": "VS Code Sombre",
+};
 
 const ICON_EYE =
   '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+
+const ICON_CHEVRON =
+  '<svg class="tree-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+const ICON_FOLDER =
+  '<svg class="tree-folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
 
 function escapeHtml(text) {
   return String(text || "")
@@ -25,18 +42,23 @@ function escapeHtml(text) {
 
 function formatRichText(text) {
   let safe = escapeHtml(text);
+  const codeTokens = [];
+  safe = safe.replace(/`([^`\n]+)`/g, function (_, code) {
+    const idx = codeTokens.length;
+    codeTokens.push('<span class="chip">' + code + "</span>");
+    return "\u0000CODE" + idx + "\u0000";
+  });
   safe = safe.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  safe = safe.replace(/`([^`]+)`/g, '<span class="chip">$1</span>');
+  safe = safe.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  safe = safe.replace(/\u0000CODE(\d+)\u0000/g, function (_, idx) {
+    return codeTokens[Number(idx)] || "";
+  });
   return safe;
-}
-
-function formatCostFr(amount) {
-  const num = Number(amount || 0);
-  return num.toFixed(2).replace(".", ",") + " $";
 }
 
 function showToast(msg) {
   const el = document.getElementById("toast");
+  if (!el) return;
   el.textContent = msg;
   el.style.display = "block";
   clearTimeout(toastTimer);
@@ -61,24 +83,26 @@ async function apiPost(path, payload) {
 
 function applyAppearance(theme, font, persistLocal = true) {
   const html = document.documentElement;
-  if (theme === "light" || theme === "dark") {
+  if (VALID_THEMES.includes(theme)) {
     html.setAttribute("data-theme", theme);
     const modalTheme = document.getElementById("modalThemeSelect");
     if (modalTheme) modalTheme.value = theme;
+    const sbTheme = document.getElementById("sbThemeText");
+    if (sbTheme) sbTheme.textContent = THEME_LABELS[theme] || "VS Code Sombre";
     if (persistLocal) {
       try {
-        localStorage.setItem("boitier_code_theme", theme);
+        localStorage.setItem("boitier_code_theme_v2", theme);
       } catch (e) {}
     }
   }
 
-  if (font === "inter" || font === "georgia" || font === "sans" || font === "serif") {
+  if (VALID_FONTS.includes(font)) {
     html.setAttribute("data-font", font);
     const modalFont = document.getElementById("modalFontSelect");
     if (modalFont) modalFont.value = font;
     if (persistLocal) {
       try {
-        localStorage.setItem("boitier_code_font", font);
+        localStorage.setItem("boitier_code_font_v2", font);
       } catch (e) {}
     }
   }
@@ -90,12 +114,25 @@ function previewAppearanceFromModal() {
   applyAppearance(theme, font, false);
 }
 
+/* Gestion des panneaux et de la barre d'activité gauche (style VS Code) */
+function toggleLeftSidebar() {
+  const ws = document.getElementById("workspace");
+  const btn = document.getElementById("actBtnFiles");
+  if (!ws) return;
+  ws.classList.toggle("hide-left");
+  if (btn) {
+    btn.classList.toggle("active", !ws.classList.contains("hide-left"));
+  }
+}
+
 function toggleRightPanel() {
   const ws = document.getElementById("workspace");
+  if (!ws) return;
   ws.classList.toggle("hide-right");
   if (ws.classList.contains("hide-right")) {
     ws.classList.remove("wide-right");
   }
+  syncActivityBarSelection();
 }
 
 function toggleWidePreview() {
@@ -118,6 +155,26 @@ function openLivePreviewTab() {
   }
 }
 
+function syncActivityBarSelection(activeInspectorTab) {
+  const ws = document.getElementById("workspace");
+  const rightHidden = ws && ws.classList.contains("hide-right");
+  const btnPreview = document.getElementById("actBtnPreview");
+  const btnDiff = document.getElementById("actBtnDiff");
+  const tabPreviewOpen =
+    activeInspectorTab === "preview" ||
+    (!activeInspectorTab &&
+      document.getElementById("tabBtnPreview") &&
+      document.getElementById("tabBtnPreview").classList.contains("active"));
+  const tabDiffOpen =
+    activeInspectorTab === "diff" ||
+    (!activeInspectorTab &&
+      document.getElementById("tabBtnDiff") &&
+      document.getElementById("tabBtnDiff").classList.contains("active"));
+
+  if (btnPreview) btnPreview.classList.toggle("active", !rightHidden && Boolean(tabPreviewOpen));
+  if (btnDiff) btnDiff.classList.toggle("active", !rightHidden && Boolean(tabDiffOpen));
+}
+
 function switchInspectorTab(tab) {
   document.getElementById("workspace").classList.remove("hide-right");
   document.getElementById("tabDiff").style.display = tab === "diff" ? "flex" : "none";
@@ -130,9 +187,66 @@ function switchInspectorTab(tab) {
   document.getElementById("tabBtnHistory").classList.toggle("active", tab === "history");
   document.getElementById("tabBtnFile").classList.toggle("active", tab === "file");
 
+  syncActivityBarSelection(tab);
+
   if (tab === "preview" && !previewInitialized) {
     previewInitialized = true;
     updatePreviewFrame();
+  }
+}
+
+/* Sélecteur d'écran Ordinateur / Android / iPhone dans l'onglet Aperçu */
+function setPreviewDevice(device) {
+  if (!["desktop", "android", "iphone"].includes(device)) return;
+  previewDevice = device;
+  if (device === "desktop") {
+    previewLandscape = false;
+  } else {
+    /* Élargit automatiquement la colonne droite pour accueillir le téléphone confortablement */
+    const ws = document.getElementById("workspace");
+    if (ws && !ws.classList.contains("wide-right")) {
+      ws.classList.add("wide-right");
+      const expandBtn = document.getElementById("expandPreviewBtn");
+      if (expandBtn) expandBtn.textContent = "Réduire";
+    }
+  }
+  applyPreviewDeviceClasses();
+}
+
+function toggleDeviceOrientation() {
+  if (previewDevice === "desktop") return;
+  previewLandscape = !previewLandscape;
+  applyPreviewDeviceClasses();
+}
+
+function applyPreviewDeviceClasses() {
+  const stage = document.getElementById("previewStage");
+  const btnDesk = document.getElementById("devBtnDesktop");
+  const btnAnd = document.getElementById("devBtnAndroid");
+  const btnIph = document.getElementById("devBtnIphone");
+  const rotBtn = document.getElementById("devRotateBtn");
+  const sizeLabel = document.getElementById("deviceSizeLabel");
+  const note = document.getElementById("mobilePreviewNote");
+
+  if (!stage) return;
+  stage.className = "preview-stage device-" + previewDevice + (previewLandscape ? " landscape" : "");
+
+  if (btnDesk) btnDesk.classList.toggle("active", previewDevice === "desktop");
+  if (btnAnd) btnAnd.classList.toggle("active", previewDevice === "android");
+  if (btnIph) btnIph.classList.toggle("active", previewDevice === "iphone");
+
+  const isMobile = previewDevice !== "desktop";
+  if (rotBtn) rotBtn.style.display = isMobile ? "inline-flex" : "none";
+  if (note) note.style.display = isMobile ? "block" : "none";
+
+  if (sizeLabel) {
+    if (previewDevice === "desktop") {
+      sizeLabel.textContent = "Plein écran";
+    } else if (previewDevice === "android") {
+      sizeLabel.textContent = previewLandscape ? "Android · 740 × 360" : "Android · 360 × 740";
+    } else {
+      sizeLabel.textContent = previewLandscape ? "iPhone · 780 × 390" : "iPhone · 390 × 780";
+    }
   }
 }
 
@@ -218,11 +332,13 @@ function renderTopBar() {
 
   const banner = document.getElementById("modeBanner");
   if (appState.mode === "ask") {
+    banner.className = "mode-banner mode-ask";
     banner.innerHTML =
-      "<span><strong>Mode Discuter / Question :</strong> Vous échangez librement en français et explorez vos idées sans jamais modifier vos fichiers.</span>";
+      '<span><span class="mode-banner-title">Mode Discuter / Question :</span> <span class="mode-banner-desc">Vous échangez librement en français et explorez vos idées sans jamais modifier vos fichiers.</span></span>';
   } else {
+    banner.className = "mode-banner mode-code";
     banner.innerHTML =
-      "<span><strong>Mode Construire / Modifier :</strong> BOITIER-CODE réfléchit à votre demande, crée ou modifie les fichiers sélectionnés et sauvegarde chaque étape.</span>";
+      '<span><span class="mode-banner-title">Mode Construire / Modifier :</span> <span class="mode-banner-desc">BOITIER-CODE réfléchit à votre demande, crée ou modifie les fichiers sélectionnés et sauvegarde chaque étape.</span></span>';
   }
 
   const modelSel = document.getElementById("modelSelect");
@@ -258,6 +374,272 @@ function renderTopBar() {
 
   renderGithubSummary();
   renderPreviewControls();
+  renderStatusBar();
+}
+
+/* Barre d'état informative tout en bas (style Visual Studio Code) */
+function setLiveStatus(busy, customLabel) {
+  const dot = document.getElementById("sbLiveDot");
+  const txt = document.getElementById("sbLiveText");
+  if (!dot || !txt) return;
+  dot.classList.toggle("busy", Boolean(busy));
+  txt.classList.toggle("thinking", Boolean(busy));
+  if (customLabel) {
+    txt.textContent = customLabel;
+  } else if (busy) {
+    txt.textContent = "Réflexion de l'IA en cours...";
+  } else if (appState && !appState.has_api_key) {
+    txt.textContent = "Clé d'IA à configurer";
+  } else {
+    txt.textContent = "Prêt";
+  }
+}
+
+function renderStatusBar() {
+  if (!appState) return;
+  const gh = appState.github || {};
+  const remote = gh.remote || {};
+
+  const branchEl = document.getElementById("sbBranchText");
+  if (branchEl) {
+    branchEl.textContent = appState.branch || gh.branch || "local";
+  }
+
+  const syncEl = document.getElementById("sbSyncText");
+  if (syncEl) {
+    const pending = (gh.ahead || 0) + (gh.unsaved_files || 0);
+    if (!remote.has_remote) {
+      syncEl.textContent = "Local uniquement";
+    } else if (pending > 0) {
+      syncEl.textContent = pending + (pending > 1 ? " modifs à envoyer" : " modif à envoyer");
+    } else if ((gh.behind || 0) > 0) {
+      syncEl.textContent = gh.behind + " mise(s) à jour dispo";
+    } else {
+      syncEl.textContent = "Synchronisé GitHub";
+    }
+  }
+
+  const projEl = document.getElementById("sbProjectText");
+  if (projEl) {
+    projEl.textContent = appState.project_name || "Projet";
+  }
+
+  const activeTotal = (appState.editable_count || 0) + (appState.readonly_count || 0);
+  const filesEl = document.getElementById("sbFilesText");
+  if (filesEl) {
+    filesEl.textContent =
+      activeTotal + (activeTotal > 1 ? " fichiers cochés" : " fichier coché");
+  }
+
+  const modeEl = document.getElementById("sbModeText");
+  if (modeEl) {
+    modeEl.className = appState.mode === "ask" ? "sb-mode-ask" : "sb-mode-code";
+    modeEl.textContent =
+      appState.mode === "ask"
+        ? "Mode : Discuter / Question"
+        : "Mode : Construire / Modifier";
+  }
+
+  const modelEl = document.getElementById("sbModelText");
+  if (modelEl) {
+    const models = appState.available_models || [];
+    const match = models.find((m) => m.id === appState.model);
+    let shortLabel = match ? match.label.replace(/\s*\(.*?\)\s*/g, "").trim() : appState.model;
+    if (shortLabel && shortLabel.length > 34) {
+      shortLabel = shortLabel.slice(0, 32) + "...";
+    }
+    modelEl.textContent = shortLabel || "IA";
+  }
+
+  const curTheme = document.documentElement.getAttribute("data-theme") || "vscode-dark";
+  const themeEl = document.getElementById("sbThemeText");
+  if (themeEl) {
+    themeEl.textContent = THEME_LABELS[curTheme] || "VS Code Sombre";
+  }
+
+  setLiveStatus(isSending);
+}
+
+/* Badges visuels de type de fichier (repères couleurs façon VS Code) */
+function getFileBadgeInfo(filePath) {
+  const lower = String(filePath || "").toLowerCase();
+  const dotIdx = lower.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? lower.slice(dotIdx + 1) : "";
+  if (ext === "html" || ext === "htm") return { label: "HTML", cls: "ext-web" };
+  if (ext === "css" || ext === "scss") return { label: "CSS", cls: "ext-style" };
+  if (ext === "js" || ext === "ts" || ext === "jsx" || ext === "tsx") {
+    return { label: ext.toUpperCase(), cls: "ext-js" };
+  }
+  if (ext === "py") return { label: "PY", cls: "ext-py" };
+  if (ext === "json" || ext === "yml" || ext === "yaml" || ext === "toml") {
+    return { label: "CONF", cls: "ext-conf" };
+  }
+  if (ext === "md" || ext === "txt") return { label: "DOC", cls: "ext-doc" };
+  if (["png", "jpg", "jpeg", "svg", "webp", "gif", "ico"].includes(ext)) {
+    return { label: "IMG", cls: "ext-img" };
+  }
+  if (ext === "bat" || ext === "sh") return { label: "RUN", cls: "ext-py" };
+  return { label: "FIC", cls: "ext-conf" };
+}
+
+function renderSingleFileRow(item, displayName) {
+  const isSelected = item.status === "editable";
+  const isReadonly = item.status === "readonly";
+  const tag = isSelected ? "Actif" : isReadonly ? "Réf." : "";
+  const safePath = escapeHtml(item.path);
+  const safeDisplay = escapeHtml(displayName || item.path);
+  const badge = getFileBadgeInfo(item.path);
+  const jsSafePath = safePath.replace(/'/g, "\\'");
+
+  return `
+    <div class="file-item ${isSelected || isReadonly ? "selected" : ""}">
+      <label class="file-left" title="${safePath}">
+        <input
+          type="checkbox"
+          ${isSelected ? "checked" : ""}
+          onchange="onToggleFile('${jsSafePath}', this.checked)"
+        />
+        <span class="file-ext-badge ${badge.cls}">${badge.label}</span>
+        <span class="file-name">${safeDisplay}</span>
+      </label>
+      <div class="file-right">
+        ${tag ? `<span class="file-tag">${tag}</span>` : ""}
+        <button
+          class="preview-file-btn"
+          title="Consulter ${safePath}"
+          onclick="previewFile('${jsSafePath}')"
+        >${ICON_EYE}</button>
+      </div>
+    </div>
+  `;
+}
+
+function buildFileTree(files) {
+  const root = { name: "", fullKey: "", folders: new Map(), files: [], total: 0, activeCount: 0 };
+
+  files.forEach((item) => {
+    const parts = item.path.split("/");
+    const isActive = item.status === "editable" || item.status === "readonly";
+    root.total += 1;
+    if (isActive) root.activeCount += 1;
+
+    let node = root;
+    let prefix = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      prefix = prefix ? prefix + "/" + seg : seg;
+      if (!node.folders.has(seg)) {
+        node.folders.set(seg, {
+          name: seg,
+          fullKey: prefix,
+          folders: new Map(),
+          files: [],
+          total: 0,
+          activeCount: 0,
+        });
+      }
+      node = node.folders.get(seg);
+      node.total += 1;
+      if (isActive) node.activeCount += 1;
+    }
+    node.files.push({ ...item, shortName: parts[parts.length - 1] });
+  });
+
+  /* Compacte les dossiers qui n'ont qu'un seul sous-dossier et aucun fichier direct (style VS Code) */
+  function compactNode(node) {
+    const compactedMap = new Map();
+    for (const [, child] of node.folders.entries()) {
+      let cur = child;
+      while (cur.files.length === 0 && cur.folders.size === 1) {
+        const nextChild = Array.from(cur.folders.values())[0];
+        cur = {
+          name: cur.name + "/" + nextChild.name,
+          fullKey: nextChild.fullKey,
+          folders: nextChild.folders,
+          files: nextChild.files,
+          total: nextChild.total,
+          activeCount: nextChild.activeCount,
+        };
+      }
+      compactNode(cur);
+      compactedMap.set(cur.name, cur);
+    }
+    node.folders = compactedMap;
+  }
+
+  compactNode(root);
+  return root;
+}
+
+function collectAllFolderKeys(node, out = []) {
+  for (const [, folder] of node.folders.entries()) {
+    out.push(folder.fullKey);
+    collectAllFolderKeys(folder, out);
+  }
+  return out;
+}
+
+function toggleFolderOpen(folderKey) {
+  if (openFolders.has(folderKey)) {
+    openFolders.delete(folderKey);
+  } else {
+    openFolders.add(folderKey);
+  }
+  renderFileList();
+}
+
+function toggleExplorerViewMode() {
+  explorerTreeMode = !explorerTreeMode;
+  const btn = document.getElementById("toggleTreeBtn");
+  if (btn) btn.classList.toggle("active", explorerTreeMode);
+  renderFileList();
+  showToast(explorerTreeMode ? "Affichage par dossiers (VS Code)" : "Affichage en liste simple");
+}
+
+function toggleAllFolders() {
+  if (!appState) return;
+  const tree = buildFileTree((appState.files || []).slice(0, 220));
+  const allKeys = collectAllFolderKeys(tree);
+  if (!allKeys.length) return;
+  if (openFolders.size >= allKeys.length) {
+    openFolders.clear();
+    showToast("Dossiers repliés");
+  } else {
+    allKeys.forEach((k) => openFolders.add(k));
+    showToast("Dossiers dépliés");
+  }
+  renderFileList();
+}
+
+function renderFolderNodeHtml(folder) {
+  const isOpen = openFolders.has(folder.fullKey);
+  const safeKey = escapeHtml(folder.fullKey).replace(/'/g, "\\'");
+  const countClass = folder.activeCount > 0 ? "tree-folder-count has-active" : "tree-folder-count";
+  const countLabel =
+    folder.activeCount > 0 ? `${folder.activeCount}/${folder.total}` : String(folder.total);
+
+  const subFolders = Array.from(folder.folders.values()).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  const sortedFiles = folder.files.slice().sort((a, b) => a.shortName.localeCompare(b.shortName));
+
+  const childrenHtml =
+    subFolders.map((sf) => renderFolderNodeHtml(sf)).join("") +
+    sortedFiles.map((f) => renderSingleFileRow(f, f.shortName)).join("");
+
+  return `
+    <div class="tree-folder ${isOpen ? "open" : ""}">
+      <div class="tree-folder-header" onclick="toggleFolderOpen('${safeKey}')">
+        <div class="tree-folder-left" title="${escapeHtml(folder.fullKey)}">
+          ${ICON_CHEVRON}
+          ${ICON_FOLDER}
+          <span class="tree-folder-name">${escapeHtml(folder.name)}</span>
+        </div>
+        <span class="${countClass}">${countLabel}</span>
+      </div>
+      <div class="tree-children">${childrenHtml}</div>
+    </div>
+  `;
 }
 
 function renderFileList() {
@@ -270,45 +652,58 @@ function renderFileList() {
   document.getElementById("selectedCount").textContent =
     activeTotal + (activeTotal > 1 ? " actifs" : " actif");
 
+  const treeBtn = document.getElementById("toggleTreeBtn");
+  if (treeBtn) treeBtn.classList.toggle("active", explorerTreeMode);
+
   const filtered = query
     ? files.filter((f) => f.path.toLowerCase().includes(query))
     : files;
 
   if (!filtered.length) {
     container.innerHTML =
-      '<p style="font-size:12.5px; color:var(--text-muted); padding:6px;">Aucun fichier correspondant.</p>';
+      '<p style="font-size:12px; color:var(--text-muted); padding:6px;">Aucun fichier correspondant.</p>';
     return;
   }
 
-  container.innerHTML = filtered
-    .slice(0, 150)
-    .map((item) => {
-      const isSelected = item.status === "editable";
-      const isReadonly = item.status === "readonly";
-      const tag = isSelected ? "Modifiable" : isReadonly ? "Référence" : "Inactif";
-      const safePath = escapeHtml(item.path);
-      return `
-        <div class="file-item ${isSelected || isReadonly ? "selected" : ""}">
-          <label class="file-left" title="${safePath}">
-            <input
-              type="checkbox"
-              ${isSelected ? "checked" : ""}
-              onchange="onToggleFile('${safePath.replace(/'/g, "\\'")}', this.checked)"
-            />
-            <span class="file-name">${safePath}</span>
-          </label>
-          <div class="file-right">
-            <span class="file-tag">${tag}</span>
-            <button
-              class="preview-file-btn"
-              title="Consulter ce fichier"
-              onclick="previewFile('${safePath.replace(/'/g, "\\'")}')"
-            >${ICON_EYE}</button>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
+  /* En cas de recherche texte ou de mode liste simple : affichage direct avec chemin complet */
+  if (query || !explorerTreeMode) {
+    container.innerHTML = filtered
+      .slice(0, 180)
+      .map((item) => renderSingleFileRow(item, item.path))
+      .join("");
+    return;
+  }
+
+  const subset = filtered.slice(0, 220);
+  const tree = buildFileTree(subset);
+
+  /* Ouverture intelligente au chargement d'un projet : ouvre les dossiers ayant un fichier actif ou les petits projets */
+  if (lastTreeProjectPath !== appState.project_path) {
+    lastTreeProjectPath = appState.project_path || "";
+    openFolders.clear();
+    if (tree.folders.size <= 4 && subset.length <= 35) {
+      collectAllFolderKeys(tree).forEach((k) => openFolders.add(k));
+    }
+  }
+  /* Toujours ouvrir automatiquement les dossiers contenant un fichier coché */
+  function autoExpandActive(node) {
+    for (const [, folder] of node.folders.entries()) {
+      if (folder.activeCount > 0) {
+        openFolders.add(folder.fullKey);
+        autoExpandActive(folder);
+      }
+    }
+  }
+  autoExpandActive(tree);
+
+  const topFolders = Array.from(tree.folders.values()).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  const rootFiles = tree.files.slice().sort((a, b) => a.shortName.localeCompare(b.shortName));
+
+  container.innerHTML =
+    topFolders.map((f) => renderFolderNodeHtml(f)).join("") +
+    rootFiles.map((item) => renderSingleFileRow(item, item.shortName)).join("");
 }
 
 function renderMessages() {
@@ -377,7 +772,7 @@ function renderDiffPanel() {
 
   if (!files.length) {
     container.innerHTML = `
-      <p style="font-size:13px; color:var(--text-muted);">
+      <p class="empty-hint">
         Aucune modification en attente d'inspection. Dès qu'un fichier est édité, le comparatif détaillé apparaît ici.
       </p>
     `;
@@ -387,7 +782,7 @@ function renderDiffPanel() {
   const headerNote = `
     <p style="font-size:12.5px; color:var(--text-muted);">
       <strong>${escapeHtml(diff.label)}</strong><br/>
-      Lignes supprimées en <span style="color:var(--danger); font-weight:700;">rouge</span>, lignes ajoutées en <span style="color:var(--success); font-weight:700;">vert</span> :
+      Lignes supprimées en <span style="color:var(--danger); font-weight:500;">rouge</span>, lignes ajoutées en <span style="color:var(--success); font-weight:500;">vert</span> :
     </p>
   `;
 
@@ -433,7 +828,7 @@ function renderHistoryPanel() {
 
   if (!commits.length) {
     container.innerHTML =
-      '<p style="font-size:13px; color:var(--text-muted);">Aucun historique Git détecté dans ce dossier.</p>';
+      '<p class="empty-hint">Aucun historique Git détecté dans ce dossier.</p>';
     return;
   }
 
@@ -443,7 +838,7 @@ function renderHistoryPanel() {
         Synchroniser avec GitHub
       </button>
     </div>
-    <p style="font-size:12.5px; color:var(--text-muted);">
+    <p class="empty-hint" style="font-size:12px;">
       Historique complet des sauvegardes du projet :
     </p>
   `;
@@ -456,8 +851,8 @@ function renderHistoryPanel() {
       return `
         <div class="history-item">
           <div class="history-meta">
-            <span><strong>#${escapeHtml(c.short_hash)}</strong> • ${escapeHtml(c.author)}</span>
-            <span>${escapeHtml(c.date)}</span>
+            <span><span class="commit-hash">#${escapeHtml(c.short_hash)}</span> • ${escapeHtml(c.author)}</span>
+            <span class="history-date">${escapeHtml(c.date)}</span>
           </div>
           <div>${escapeHtml(c.message)}</div>
           ${undoBtn}
@@ -474,13 +869,13 @@ function updateUI(newState) {
   let localTheme = null;
   let localFont = null;
   try {
-    localTheme = localStorage.getItem("boitier_code_theme");
-    localFont = localStorage.getItem("boitier_code_font");
+    localTheme = localStorage.getItem("boitier_code_theme_v2");
+    localFont = localStorage.getItem("boitier_code_font_v2");
   } catch (e) {}
 
   applyAppearance(
-    localTheme || appState.theme || "light",
-    localFont || appState.font || "inter",
+    localTheme || appState.theme || "vscode-dark",
+    localFont || appState.font || "vscode",
     false
   );
   renderTopBar();
@@ -488,6 +883,7 @@ function updateUI(newState) {
   renderMessages();
   renderDiffPanel();
   renderHistoryPanel();
+  syncActivityBarSelection();
 }
 
 async function onToggleFile(path, checked) {
@@ -554,6 +950,7 @@ async function sendChat() {
 
   input.value = "";
   isSending = true;
+  setLiveStatus(true);
   const btn = document.getElementById("sendBtn");
   btn.disabled = true;
   btn.textContent = "Traitement...";
@@ -573,6 +970,7 @@ async function sendChat() {
     showToast("Erreur de communication avec le serveur local");
   } finally {
     isSending = false;
+    setLiveStatus(false);
     btn.disabled = false;
     btn.textContent = "Envoyer";
   }
@@ -664,14 +1062,14 @@ let appearanceBeforeModal = null;
 
 function openSettingsModal() {
   appearanceBeforeModal = {
-    theme: document.documentElement.getAttribute("data-theme") || "light",
-    font: document.documentElement.getAttribute("data-font") || "inter",
+    theme: document.documentElement.getAttribute("data-theme") || "vscode-dark",
+    font: document.documentElement.getAttribute("data-font") || "vscode",
   };
   if (appState) {
     const curTheme =
-      document.documentElement.getAttribute("data-theme") || appState.theme || "light";
+      document.documentElement.getAttribute("data-theme") || appState.theme || "vscode-dark";
     const curFont =
-      document.documentElement.getAttribute("data-font") || appState.font || "inter";
+      document.documentElement.getAttribute("data-font") || appState.font || "vscode";
     document.getElementById("modalThemeSelect").value = curTheme;
     document.getElementById("modalFontSelect").value = curFont;
     document.getElementById("modalLangSelect").value = appState.chat_language || "fr";
@@ -753,12 +1151,23 @@ function renderGithubSummary() {
   const acc = gh.account || {};
   const topLabel = document.getElementById("githubTopLabel");
   const topBadge = document.getElementById("githubSyncBadge");
+  const topDot = document.getElementById("githubTopDot");
+  const actBadge = document.getElementById("actGithubBadge");
 
   if (topLabel) {
     topLabel.textContent = acc.connected && acc.login ? `GitHub · @${acc.login}` : "GitHub";
   }
 
   const pendingCount = (gh.ahead || 0) + (gh.unsaved_files || 0);
+  if (topDot) {
+    if (!remote.has_remote) {
+      topDot.className = "gh-state-dot muted";
+    } else if (pendingCount > 0) {
+      topDot.className = "gh-state-dot pending";
+    } else {
+      topDot.className = "gh-state-dot synced";
+    }
+  }
   if (topBadge) {
     if (pendingCount > 0) {
       topBadge.style.display = "inline-block";
@@ -767,6 +1176,14 @@ function renderGithubSummary() {
         pendingCount + " modification(s) ou sauvegarde(s) en attente d'envoi sur GitHub";
     } else {
       topBadge.style.display = "none";
+    }
+  }
+  if (actBadge) {
+    if (pendingCount > 0) {
+      actBadge.style.display = "inline-block";
+      actBadge.textContent = String(pendingCount);
+    } else {
+      actBadge.style.display = "none";
     }
   }
 
@@ -1154,6 +1571,7 @@ async function createNewGithubRepo() {
 /* Chargement initial */
 (async function init() {
   try {
+    applyPreviewDeviceClasses();
     const initial = await apiGet("/api/state");
     updateUI(initial);
   } catch (err) {

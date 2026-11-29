@@ -60,9 +60,12 @@ class TestAiderStudio(unittest.TestCase):
         self.assertIn("BOITIER-CODE", html)
         self.assertIn("/static/logo.png", html)
         self.assertIn("/static/favicon.png", html)
-        self.assertIn('data-theme="light"', html)
-        self.assertIn('data-font="inter"', html)
+        self.assertIn('data-theme="vscode-dark"', html)
+        self.assertIn('data-font="vscode"', html)
         self.assertIn("family=Inter", html)
+        self.assertIn('value="vscode-light"', html)
+        self.assertIn('value="vscode-dark"', html)
+        self.assertIn('value="vscode"', html)
         self.assertIn('value="georgia"', html)
         self.assertIn('value="sans"', html)
         self.assertIn('value="serif"', html)
@@ -71,6 +74,11 @@ class TestAiderStudio(unittest.TestCase):
         self.assertNotIn('data-mode="architect"', html)
         self.assertIn('id="modalThemeSelect"', html)
         self.assertIn('id="modalFontSelect"', html)
+        self.assertIn('class="activity-bar"', html)
+        self.assertIn('class="statusbar"', html)
+        self.assertIn('id="devBtnDesktop"', html)
+        self.assertIn('id="devBtnAndroid"', html)
+        self.assertIn('id="devBtnIphone"', html)
         self.assertNotIn('id="costValue"', html)
         self.assertNotIn('id="fontSelect"', html)
         self.assertNotIn('id="themeBtn"', html)
@@ -85,6 +93,8 @@ class TestAiderStudio(unittest.TestCase):
             css = resp.read().decode("utf-8")
         self.assertIn(':root[data-theme="light"]', css)
         self.assertIn(':root[data-theme="dark"]', css)
+        self.assertIn(':root[data-theme="vscode-light"]', css)
+        self.assertIn(':root[data-theme="vscode-dark"]', css)
         self.assertIn('"Inter"', css)
         self.assertIn("Georgia", css)
 
@@ -93,6 +103,8 @@ class TestAiderStudio(unittest.TestCase):
         self.assertTrue(state["is_git_repo"])
         self.assertGreater(len(state["files"]), 10)
         self.assertEqual(state["mode"], "code")
+        self.assertEqual(state["theme"], "vscode-dark")
+        self.assertEqual(state["font"], "vscode")
 
         res = self._post_json(
             "/api/files/toggle",
@@ -124,13 +136,27 @@ class TestAiderStudio(unittest.TestCase):
 
         res_pref = self._post_json(
             "/api/settings",
-            {"theme": "light", "font": "georgia", "deep_planning": "always"},
+            {"theme": "vscode-dark", "font": "vscode", "deep_planning": "always"},
         )
         self.assertTrue(res_pref["ok"])
-        self.assertEqual(res_pref["state"]["theme"], "light")
-        self.assertEqual(res_pref["state"]["font"], "georgia")
+        self.assertEqual(res_pref["state"]["theme"], "vscode-dark")
+        self.assertEqual(res_pref["state"]["font"], "vscode")
         self.assertEqual(res_pref["state"]["deep_planning"], "always")
         self.assertEqual(self.server.bridge._choose_edit_format("Petit test"), "architect")
+
+        res_vsc_light = self._post_json(
+            "/api/settings",
+            {"theme": "vscode-light", "font": "inter"},
+        )
+        self.assertEqual(res_vsc_light["state"]["theme"], "vscode-light")
+        self.assertEqual(res_vsc_light["state"]["font"], "inter")
+
+        res_default = self._post_json(
+            "/api/settings",
+            {"theme": "light", "font": "georgia"},
+        )
+        self.assertEqual(res_default["state"]["theme"], "light")
+        self.assertEqual(res_default["state"]["font"], "georgia")
 
     def test_path_traversal_blocked(self):
         bridge = AiderStudioBridge(root=self.repo_root, settings_path=self.settings_file)
