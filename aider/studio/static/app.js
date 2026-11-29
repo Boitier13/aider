@@ -1166,7 +1166,14 @@ function renderGithubSummary() {
   const actBadge = document.getElementById("actGithubBadge");
 
   if (topLabel) {
-    topLabel.textContent = acc.connected && acc.login ? `GitHub · @${acc.login}` : "GitHub";
+    const repoShort = (remote.display_slug || remote.slug || "").split("/").pop();
+    if (remote.has_remote && repoShort) {
+      topLabel.textContent = `GitHub · ${repoShort}`;
+    } else if (acc.connected && acc.login) {
+      topLabel.textContent = `GitHub · @${acc.login}`;
+    } else {
+      topLabel.textContent = "GitHub";
+    }
   }
 
   const pendingCount = (gh.ahead || 0) + (gh.unsaved_files || 0);
@@ -1329,8 +1336,9 @@ function populateGithubReposSelect(repos, errorMsg) {
     const opt = document.createElement("option");
     opt.value = r.slug;
     const visibility = r.private ? "[Privé] " : "[Public] ";
+    const shownSlug = r.display_slug || r.slug;
     opt.textContent =
-      visibility + r.slug + (r.description ? " — " + r.description.slice(0, 45) : "");
+      visibility + shownSlug + (r.description ? " — " + r.description.slice(0, 45) : "");
     sel.appendChild(opt);
   });
 }
