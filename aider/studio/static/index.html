@@ -40,7 +40,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
 </head>
 <body>
 
@@ -274,10 +274,15 @@
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
             <input
-              type="text"
+              type="search"
+              name="boitier_explorer_filter"
               class="search-box"
               id="fileSearch"
               placeholder="Rechercher un fichier..."
+              autocomplete="off"
+              spellcheck="false"
+              readonly
+              onfocus="this.removeAttribute('readonly')"
               oninput="renderFileList()"
             />
           </div>
@@ -699,48 +704,48 @@
 
       <div class="form-group">
         <label for="keyGroq">1. Clé Groq</label>
-        <input type="password" id="keyGroq" placeholder="gsk_..." autocomplete="off" />
+        <input type="password" id="keyGroq" placeholder="gsk_..." autocomplete="new-password" />
       </div>
 
       <div class="form-group">
         <label for="keyGemini">2. Clé Google Gemini</label>
-        <input type="password" id="keyGemini" placeholder="AIza..." autocomplete="off" />
+        <input type="password" id="keyGemini" placeholder="AIza..." autocomplete="new-password" />
       </div>
 
       <div class="form-group">
         <label for="keyModelscope">3. Clé ModelScope</label>
-        <input type="password" id="keyModelscope" placeholder="ms-..." autocomplete="off" />
+        <input type="password" id="keyModelscope" placeholder="ms-..." autocomplete="new-password" />
       </div>
 
       <div class="form-row">
         <div class="form-group">
           <label for="keyCloudflare">4. Clé Cloudflare Workers AI</label>
-          <input type="password" id="keyCloudflare" placeholder="Clé API Cloudflare..." autocomplete="off" />
+          <input type="password" id="keyCloudflare" placeholder="Clé API Cloudflare..." autocomplete="new-password" />
         </div>
         <div class="form-group">
           <label for="keyCloudflareAccountId">Account ID Cloudflare</label>
-          <input type="text" id="keyCloudflareAccountId" placeholder="Ex: 8a1b2c3d4e..." autocomplete="off" />
+          <input type="text" id="keyCloudflareAccountId" name="cf_acc_identifier" placeholder="Ex: 8a1b2c3d4e..." autocomplete="off" />
         </div>
       </div>
 
       <div class="form-group">
         <label for="keyOpenrouter">5. Clé OpenRouter (modèles gratuits inclus)</label>
-        <input type="password" id="keyOpenrouter" placeholder="sk-or-..." autocomplete="off" />
+        <input type="password" id="keyOpenrouter" placeholder="sk-or-..." autocomplete="new-password" />
       </div>
 
       <div class="form-group">
         <label for="keyNvidia">6. Clé NVIDIA AI (NVIDIA NIM)</label>
-        <input type="password" id="keyNvidia" placeholder="nvapi-..." autocomplete="off" />
+        <input type="password" id="keyNvidia" placeholder="nvapi-..." autocomplete="new-password" />
       </div>
 
       <div class="form-row">
         <div class="form-group">
           <label for="keyMistral">7a. Clé Mistral Studio (Plan gratuit « Experiment » : Devstral / Codestral)</label>
-          <input type="password" id="keyMistral" placeholder="Clé Mistral Studio..." autocomplete="off" />
+          <input type="password" id="keyMistral" placeholder="Clé Mistral Studio..." autocomplete="new-password" />
         </div>
         <div class="form-group">
           <label for="keyCodestral">7b. Clé dédiée Mistral Codestral (Quota gratuit séparé)</label>
-          <input type="password" id="keyCodestral" placeholder="Clé Codestral..." autocomplete="off" />
+          <input type="password" id="keyCodestral" placeholder="Clé Codestral..." autocomplete="new-password" />
         </div>
       </div>
 
@@ -751,15 +756,15 @@
         <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
           <div class="form-group">
             <label for="keyAnthropic">Clé Anthropic (Claude)</label>
-            <input type="password" id="keyAnthropic" placeholder="sk-ant-..." autocomplete="off" />
+            <input type="password" id="keyAnthropic" placeholder="sk-ant-..." autocomplete="new-password" />
           </div>
           <div class="form-group">
             <label for="keyOpenai">Clé OpenAI (ChatGPT)</label>
-            <input type="password" id="keyOpenai" placeholder="sk-..." autocomplete="off" />
+            <input type="password" id="keyOpenai" placeholder="sk-..." autocomplete="new-password" />
           </div>
           <div class="form-group">
             <label for="keyDeepseek">Clé DeepSeek</label>
-            <input type="password" id="keyDeepseek" placeholder="sk-..." autocomplete="off" />
+            <input type="password" id="keyDeepseek" placeholder="sk-..." autocomplete="new-password" />
           </div>
         </div>
       </details>
@@ -969,7 +974,7 @@
             id="ghTokenInput"
             style="flex:1; min-width:210px; padding:8px 10px; border-radius:8px; border:1px solid var(--border); background:var(--bg-input);"
             placeholder="ghp_... ou github_pat_..."
-            autocomplete="off"
+            autocomplete="new-password"
           />
           <button class="btn-primary" id="ghConnectBtn" onclick="connectGithubToken()">
             Connecter le compte
@@ -993,6 +998,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>
