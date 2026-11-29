@@ -17,13 +17,14 @@ Bienvenue dans **BOITIER-CODE**, votre espace de création et de modification d'
 ## 2. Configurer vos clés d'IA (une seule fois)
 
 1. En haut à droite, cliquez sur **Réglages**.
-2. Collez une ou plusieurs clés parmi vos **6 services intégrés** :
+2. Collez une ou plusieurs clés parmi vos **7 services intégrés** :
    - **1. Groq** (`gsk_...`)
    - **2. Google Gemini** (`AIza...`)
    - **3. ModelScope** (`ms-...`)
    - **4. Cloudflare Workers AI** (Clé + *Account ID*)
    - **5. OpenRouter** (`sk-or-...`)
    - **6. NVIDIA AI** (`nvapi-...`)
+   - **7. Mistral AI** (Clé gratuite *Mistral Studio Experiment* pour Devstral / Codestral / Nemo, et/ou Clé dédiée gratuite *Codestral*)
 3. Cliquez sur **Enregistrer** (vos clés restent uniquement sur votre ordinateur et ne sont jamais envoyées sur GitHub).
    - *Astuce : si vous renseignez plusieurs clés gratuites, le **relais automatique** prendra le relais tout seul si l'une d'elles est momentanément saturée.*
 

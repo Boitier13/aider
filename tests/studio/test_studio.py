@@ -224,13 +224,41 @@ class TestAiderStudio(unittest.TestCase):
             "keyCloudflareAccountId",
             "keyOpenrouter",
             "keyNvidia",
+            "keyMistral",
+            "keyCodestral",
         ):
             self.assertIn(input_id, html)
 
         state = self._get_json("/api/state")
         provider_keys = set(state["providers"].keys())
-        for expected in ("groq", "gemini", "modelscope", "cloudflare", "openrouter", "nvidia"):
+        for expected in (
+            "groq",
+            "gemini",
+            "modelscope",
+            "cloudflare",
+            "openrouter",
+            "nvidia",
+            "mistral",
+            "codestral",
+        ):
             self.assertIn(expected, provider_keys)
+
+        model_ids = {m["id"] for m in state["available_models"]}
+        self.assertIn("mistral/devstral-latest", model_ids)
+        self.assertIn("mistral/codestral-latest", model_ids)
+        self.assertIn("codestral/codestral-latest", model_ids)
+
+        # Saving a Mistral Experiment key auto-selects a Mistral model
+        res_m = self._post_json(
+            "/api/settings",
+            {"api_keys": {"mistral": "mistral-exp-key-9876"}},
+        )
+        try:
+            self.assertTrue(res_m["ok"])
+            self.assertTrue(res_m["state"]["providers"]["mistral"]["configured"])
+            self.assertTrue(res_m["state"]["model"].startswith("mistral/"))
+        finally:
+            self._post_json("/api/settings", {"api_keys": {"mistral": ""}})
 
         # Saving an NVIDIA key auto-selects an NVIDIA model if current model has no key
         res = self._post_json(

@@ -30,6 +30,8 @@ PROVIDER_ENV_MAP = {
     "cloudflare_account_id": "CLOUDFLARE_ACCOUNT_ID",
     "openrouter": "OPENROUTER_API_KEY",
     "nvidia": "NVIDIA_NIM_API_KEY",
+    "mistral": "MISTRAL_API_KEY",
+    "codestral": "CODESTRAL_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
@@ -44,6 +46,8 @@ PROVIDER_LABELS = {
     "cloudflare": "Cloudflare Workers AI",
     "openrouter": "OpenRouter",
     "nvidia": "NVIDIA AI",
+    "mistral": "Mistral Studio (Plan Experiment)",
+    "codestral": "Mistral Codestral",
     "anthropic": "Anthropic (Claude)",
     "openai": "OpenAI (ChatGPT)",
     "deepseek": "DeepSeek",
@@ -139,6 +143,37 @@ DEFAULT_MODELS = [
         "label": "NVIDIA AI — Llama 3.3 70B",
         "provider": "nvidia",
         "group": "6. NVIDIA AI",
+    },
+    # 7. Mistral AI (Plan Experiment & Codestral / Devstral)
+    {
+        "id": "mistral/devstral-latest",
+        "label": "Mistral Studio — Devstral (Gratuit Experiment)",
+        "provider": "mistral",
+        "group": "7. Mistral AI (Experiment, Codestral & Devstral)",
+    },
+    {
+        "id": "mistral/codestral-latest",
+        "label": "Mistral Studio — Codestral (Gratuit Experiment)",
+        "provider": "mistral",
+        "group": "7. Mistral AI (Experiment, Codestral & Devstral)",
+    },
+    {
+        "id": "mistral/devstral-small-latest",
+        "label": "Mistral Studio — Devstral Small (Rapide / Gratuit)",
+        "provider": "mistral",
+        "group": "7. Mistral AI (Experiment, Codestral & Devstral)",
+    },
+    {
+        "id": "mistral/open-mistral-nemo",
+        "label": "Mistral Studio — Mistral Nemo (Français / Gratuit)",
+        "provider": "mistral",
+        "group": "7. Mistral AI (Experiment, Codestral & Devstral)",
+    },
+    {
+        "id": "codestral/codestral-latest",
+        "label": "Mistral Codestral — Clé dédiée Codestral (Gratuit)",
+        "provider": "codestral",
+        "group": "7. Mistral AI (Experiment, Codestral & Devstral)",
     },
     # Autres services compatibles
     {
@@ -441,6 +476,8 @@ class AiderStudioBridge:
             "cloudflare": "cloudflare",
             "openrouter": "openrouter",
             "nvidia_nim": "nvidia",
+            "mistral": "mistral",
+            "codestral": "codestral",
             "deepseek": "deepseek",
             "openai": "openai",
             "anthropic": "anthropic",
@@ -1013,7 +1050,7 @@ class AiderStudioBridge:
                     **(main_model.weak_model.extra_params or {}),
                     **ms_params,
                 }
-        elif self.model_name.startswith(("nvidia_nim/", "cloudflare/")):
+        elif self.model_name.startswith(("nvidia_nim/", "cloudflare/", "mistral/", "codestral/")):
             main_model = models.Model(self.model_name, weak_model=self.model_name)
         else:
             main_model = models.Model(self.model_name)
@@ -1087,8 +1124,8 @@ class AiderStudioBridge:
                     "veuillez configurer une clé d'accès :\n\n"
                     "1. Cliquez sur le bouton **Réglages** en haut à droite.\n"
                     "2. Collez la clé du service de votre choix (**Groq**, **Google Gemini**, "
-                    "**ModelScope**, **Cloudflare Workers AI**, **OpenRouter** ou "
-                    "**NVIDIA AI**), puis cliquez sur **Enregistrer**.\n\n"
+                    "**ModelScope**, **Cloudflare Workers AI**, **OpenRouter**, "
+                    "**NVIDIA AI** ou **Mistral AI**), puis cliquez sur **Enregistrer**.\n\n"
                     "Renouvelez ensuite votre message pour lancer le traitement."
                 )
                 reply_msg = {
