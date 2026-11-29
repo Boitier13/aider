@@ -446,10 +446,49 @@ class TestAiderStudio(unittest.TestCase):
 
         # Vérifie que l'icône PNG haute résolution est bien intégrée dans les ressources .rsrc
         self.assertIn(b"\x89PNG\r\n\x1a\n", data)
+        self.assertIn("setup_deps.py".encode("utf-16-le"), data)
+        self.assertNotIn("cmd.exe /c".encode("utf-16-le"), data)
+
+        # Vérifie la prise en charge des archives .zip sans dossier .git
+        pyproject_txt = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("fallback_version", pyproject_txt)
+
+        # Vérifie le module setup_deps avec un chemin contenant accents et espaces (sans .git)
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from aider.studio import setup_deps
+
+        zip_dir = Path(self.tmp_dir.name) / "Téléchargements" / "Compressed" / "aider-main"
+        zip_dir.mkdir(parents=True, exist_ok=True)
+        (zip_dir / "requirements.txt").write_text("packaging>=21.0\n", encoding="utf-8")
+
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            res = mock.MagicMock()
+            # Simule un 1er essai refusé en écriture système puis réussite avec --user
+            res.returncode = 1 if len(calls) == 2 else 0
+            return res
+
+        with mock.patch(
+            "aider.studio.setup_deps.subprocess.run", side_effect=fake_run
+        ), redirect_stdout(io.StringIO()):
+            rc = setup_deps.install_dependencies(zip_dir)
+        self.assertEqual(rc, 0)
+        pip_cmds = [c for c in calls if "install" in c]
+        self.assertEqual(len(pip_cmds), 2)
+        self.assertIn("--prefer-binary", pip_cmds[0])
+        self.assertIn("-r", pip_cmds[0])
+        self.assertNotIn("-e", pip_cmds[0])
+        self.assertIn("--user", pip_cmds[1])
 
         # Vérifie que les sources C/RC et les fichiers .bat de sécurité sont bien conservés à côté
         self.assertTrue((repo_root / "aider/studio/launcher/boitier_launcher.c").is_file())
         self.assertTrue((repo_root / "aider/studio/launcher/boitier_launcher.rc").is_file())
+        self.assertTrue((repo_root / "aider/studio/setup_deps.py").is_file())
         self.assertTrue((repo_root / "Lancer_BOITIER-CODE.bat").is_file())
         self.assertTrue((repo_root / "Lancer_BOITIER-CODE_Navigateur.bat").is_file())
         self.assertTrue((repo_root / "Creer_Raccourci_Bureau.bat").is_file())

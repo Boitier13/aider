@@ -24,14 +24,13 @@ if "%PY_CMD%"=="" (
     exit /b 1
 )
 
-%PY_CMD% -c "import litellm, git" >nul 2>&1
+%PY_CMD% "%~dp0aider\studio\setup_deps.py" --check >nul 2>&1
 if %errorlevel% neq 0 (
-    echo ==============================================================
-    echo   Premiere utilisation sur cet ordinateur :
-    echo   Installation automatique des composants internes...
-    echo   ^(Cette operation n'a lieu qu'une seule fois, patientez...^)
-    echo ==============================================================
-    %PY_CMD% -m pip install --no-cache-dir --disable-pip-version-check -e "%~dp0"
+    %PY_CMD% "%~dp0aider\studio\setup_deps.py" --no-pause
+    if %errorlevel% neq 0 (
+        pause
+        exit /b 1
+    )
     echo.
 )
 
