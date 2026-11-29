@@ -686,20 +686,16 @@ class TestAiderStudio(unittest.TestCase):
             import os
             from unittest import mock
 
-            self.assertTrue(
-                up_bridge._is_vision_model("groq/meta-llama/llama-4-scout-17b-16e-instruct")
-            )
+            self.assertTrue(up_bridge._is_vision_model("groq/qwen/qwen3.8-27b"))
             self.assertTrue(up_bridge._is_vision_model("mistral/pixtral-12b-2409"))
-            self.assertFalse(up_bridge._is_vision_model("groq/llama-3.3-70b-versatile"))
+            self.assertFalse(up_bridge._is_vision_model("groq/openai/gpt-oss-120b"))
 
             with mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test_key"}, clear=False):
                 up_bridge.settings["api_keys"] = {"groq": "gsk_test_key"}
-                up_bridge.model_name = "groq/llama-3.3-70b-versatile"
+                up_bridge.model_name = "groq/openai/gpt-oss-120b"
                 picked_groq = up_bridge._pick_vision_model_for_turn()
                 self.assertIsNotNone(picked_groq)
-                self.assertEqual(
-                    picked_groq["id"], "groq/meta-llama/llama-4-scout-17b-16e-instruct"
-                )
+                self.assertEqual(picked_groq["id"], "groq/qwen/qwen3.8-27b")
 
             with mock.patch.dict(os.environ, {"MISTRAL_API_KEY": "mistral_test_key"}, clear=False):
                 up_bridge.settings["api_keys"] = {"mistral": "mistral_test_key"}
@@ -760,9 +756,9 @@ class TestAiderStudio(unittest.TestCase):
                 require_vision=True,
             )
             fb_ids = [m["id"] for m in vision_fb]
-            self.assertIn("groq/meta-llama/llama-4-scout-17b-16e-instruct", fb_ids)
+            self.assertIn("groq/qwen/qwen3.8-27b", fb_ids)
             self.assertIn("mistral/pixtral-12b-2409", fb_ids)
-            self.assertNotIn("groq/llama-3.3-70b-versatile", fb_ids)
+            self.assertNotIn("groq/openai/gpt-oss-120b", fb_ids)
 
         # 4. Vérifie la protection anti-remplissage automatique Edge sur #fileSearch et les clés API
         with urllib.request.urlopen(self.base_url + "/", timeout=5) as resp:
@@ -803,7 +799,17 @@ class TestAiderStudio(unittest.TestCase):
             self.assertFalse(provs["gemini"]["configured"])
             self.assertFalse(provs["mistral"]["configured"])
 
-            # 2. Vérifie l'avertissement non destructif sur le format d'une clé
+            # 2. Vérifie aussi le nettoyage d'un jeton GitHub (ghp_) et la migration d'ancien modèle
+            res_gh = self._post_json(
+                "/api/settings",
+                {"api_keys": {"openrouter": "ghp_accidental_github_token_1234"}},
+            )
+            self.assertFalse(res_gh["state"]["providers"]["openrouter"]["configured"])
+            mig = self._post_json("/api/model", {"model": "groq/llama-3.3-70b-versatile"})
+            self.assertEqual(mig["state"]["model"], "groq/openai/gpt-oss-120b")
+            self.assertTrue(bool(mig["state"].get("boot_id")))
+
+            # 2b. Vérifie l'avertissement non destructif sur le format d'une clé
             res_warn = self._post_json(
                 "/api/settings",
                 {"api_keys": {"groq": "wrong_prefix_key_123456"}},

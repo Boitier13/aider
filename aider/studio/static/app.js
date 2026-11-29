@@ -1786,14 +1786,23 @@ async function pushToGithub() {
 }
 
 async function restartBackendEngine() {
+  const oldBootId = appState && appState.boot_id ? appState.boot_id : null;
+  let restartSupported = false;
   try {
-    await apiPost("/api/restart", {});
+    const r = await apiPost("/api/restart", {});
+    restartSupported = Boolean(r && r.restarting);
   } catch (e) {}
-  for (let i = 0; i < 16; i++) {
-    await new Promise((r) => setTimeout(r, 600));
+
+  if (!restartSupported) {
+    showToast("Mise à jour reçue ! Fermez puis rouvrez BOITIER-CODE une fois pour activer le nouveau moteur.");
+    return;
+  }
+
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 550));
     try {
       const check = await apiGet("/api/state");
-      if (check && check.project_name) {
+      if (check && check.project_name && (!oldBootId || check.boot_id !== oldBootId)) {
         window.location.reload();
         return;
       }
