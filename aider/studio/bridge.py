@@ -106,6 +106,10 @@ def _pure_python_pagerank(
 
 
 _PATHFINDER_GUARD_INSTALLED = False
+_LITELLM_QUIRKS_PATCHED = False
+
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 
 def _install_lightweight_runtime_guards() -> None:
@@ -138,6 +142,53 @@ def _install_lightweight_runtime_guards() -> None:
             pass
     except Exception:
         pass
+
+
+def _patch_litellm_provider_quirks() -> None:
+    """Corrige les bogues internes de litellm 1.82 sur Groq (service_tier) et Gemini 3 (v1beta)."""
+    global _LITELLM_QUIRKS_PATCHED
+    if _LITELLM_QUIRKS_PATCHED:
+        return
+    try:
+        import litellm.llms.groq.chat.transformation as groq_tr
+
+        def _safe_groq_transform_response(self, model, raw_response, model_response, *a, **kw):
+            res = super(groq_tr.GroqChatConfig, self).transform_response(
+                model, raw_response, model_response, *a, **kw
+            )
+            tier = self._map_groq_service_tier(
+                original_service_tier=getattr(res, "service_tier", None)
+            )
+            try:
+                setattr(res, "service_tier", tier)
+            except Exception:
+                pass
+            return res
+
+        setattr(groq_tr.GroqChatConfig, "transform_response", _safe_groq_transform_response)
+    except Exception:
+        pass
+
+    try:
+        import litellm.llms.vertex_ai.common_utils as v_common
+
+        orig_get_url = v_common._get_gemini_url
+
+        def _v1beta_gemini_url(*args, **kwargs):
+            url, endpoint = orig_get_url(*args, **kwargs)
+            return url.replace("/v1alpha/models/", "/v1beta/models/"), endpoint
+
+        v_common._get_gemini_url = _v1beta_gemini_url  # type: ignore[assignment]
+        try:
+            import litellm.llms.vertex_ai.vertex_llm_base as v_base
+
+            v_base._get_gemini_url = _v1beta_gemini_url  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    _LITELLM_QUIRKS_PATCHED = True
 
 
 _install_lightweight_runtime_guards()
@@ -179,6 +230,7 @@ def _encode_image_for_vision(fname: str) -> Optional[Tuple[str, str]]:
     b64 = base64.b64encode(raw).decode("utf-8")
     return mime_type, f"data:{mime_type};base64,{b64}"
 
+
 PROVIDER_ENV_MAP = {
     "groq": "GROQ_API_KEY",
     "gemini": "GEMINI_API_KEY",
@@ -210,38 +262,59 @@ PROVIDER_LABELS = {
     "deepseek": "DeepSeek",
 }
 
+STUDIO_BACKEND_VERSION = "18"
+
+DEPRECATED_MODEL_MIGRATIONS = {
+    "groq/llama-3.3-70b-versatile": "groq/openai/gpt-oss-120b",
+    "groq/llama-3.1-8b-instant": "groq/openai/gpt-oss-20b",
+    "groq/deepseek-r1-distill-llama-70b": "groq/openai/gpt-oss-120b",
+    "groq/meta-llama/llama-4-scout-17b-16e-instruct": "groq/qwen/qwen3.8-27b",
+    "gemini/gemini-2.5-flash": "gemini/gemini-3-flash-preview",
+    "gemini/gemini-2.5-pro": "gemini/gemini-3-flash-preview",
+    "openrouter/deepseek/deepseek-r1:free": "openrouter/openrouter/free",
+    "openrouter/deepseek/deepseek-chat-v3-0324:free": "openrouter/openrouter/free",
+    "openrouter/google/gemini-2.0-flash-exp:free": "openrouter/openrouter/free",
+}
+
 DEFAULT_MODELS = [
     # 1. Groq
     {
-        "id": "groq/llama-3.3-70b-versatile",
-        "label": "Groq — Llama 3.3 70B (Gratuit / Ultra-rapide)",
+        "id": "groq/openai/gpt-oss-120b",
+        "label": "Groq — GPT-OSS 120B (Gratuit / Ultra-rapide)",
         "provider": "groq",
         "group": "1. Groq",
     },
     {
-        "id": "groq/meta-llama/llama-4-scout-17b-16e-instruct",
-        "label": "Groq — Llama 4 Scout Vision (Gratuit / Images + Code)",
+        "id": "groq/qwen/qwen3.8-27b",
+        "label": "Groq — Qwen 3.8 27B Vision (Gratuit / Images + Code)",
         "provider": "groq",
         "group": "1. Groq",
         "vision": True,
     },
     {
-        "id": "groq/deepseek-r1-distill-llama-70b",
-        "label": "Groq — DeepSeek R1 70B",
+        "id": "groq/openai/gpt-oss-20b",
+        "label": "Groq — GPT-OSS 20B (Gratuit / Rapide)",
         "provider": "groq",
         "group": "1. Groq",
     },
     # 2. Google Gemini
     {
-        "id": "gemini/gemini-2.5-flash",
-        "label": "Google Gemini — 2.5 Flash (Gratuit / Images + Rapide)",
+        "id": "gemini/gemini-3-flash-preview",
+        "label": "Google Gemini — 3 Flash (Gratuit / Images + Rapide)",
         "provider": "gemini",
         "group": "2. Google Gemini",
         "vision": True,
     },
     {
-        "id": "gemini/gemini-2.5-pro",
-        "label": "Google Gemini — 2.5 Pro (Images + Raisonnement)",
+        "id": "gemini/gemini-3.1-flash-lite",
+        "label": "Google Gemini — 3.1 Flash-Lite (Gratuit / Images)",
+        "provider": "gemini",
+        "group": "2. Google Gemini",
+        "vision": True,
+    },
+    {
+        "id": "gemini/gemini-2.5-flash-lite",
+        "label": "Google Gemini — 2.5 Flash-Lite (Gratuit / Images)",
         "provider": "gemini",
         "group": "2. Google Gemini",
         "vision": True,
@@ -281,31 +354,38 @@ DEFAULT_MODELS = [
     },
     # 5. OpenRouter
     {
-        "id": "openrouter/deepseek/deepseek-r1:free",
-        "label": "OpenRouter — DeepSeek R1 (Gratuit)",
-        "provider": "openrouter",
-        "group": "5. OpenRouter",
-    },
-    {
-        "id": "openrouter/deepseek/deepseek-chat-v3-0324:free",
-        "label": "OpenRouter — DeepSeek V3 (Gratuit)",
-        "provider": "openrouter",
-        "group": "5. OpenRouter",
-    },
-    {
-        "id": "openrouter/google/gemini-2.0-flash-exp:free",
-        "label": "OpenRouter — Gemini 2.0 Flash Vision (Gratuit / Images)",
+        "id": "openrouter/openrouter/free",
+        "label": "OpenRouter — Sélection Gratuite Auto (Texte + Images)",
         "provider": "openrouter",
         "group": "5. OpenRouter",
         "vision": True,
     },
     {
-        "id": "openrouter/qwen/qwen-2.5-coder-32b-instruct",
-        "label": "OpenRouter — Qwen 2.5 Coder 32B",
+        "id": "openrouter/qwen/qwen3-coder:free",
+        "label": "OpenRouter — Qwen 3 Coder (Gratuit)",
+        "provider": "openrouter",
+        "group": "5. OpenRouter",
+    },
+    {
+        "id": "openrouter/google/gemma-4-31b-it:free",
+        "label": "OpenRouter — Gemma 4 31B Vision (Gratuit / Images)",
+        "provider": "openrouter",
+        "group": "5. OpenRouter",
+        "vision": True,
+    },
+    {
+        "id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "label": "OpenRouter — Nemotron 3 Ultra (Gratuit)",
         "provider": "openrouter",
         "group": "5. OpenRouter",
     },
     # 6. NVIDIA AI
+    {
+        "id": "nvidia_nim/meta/llama-3.3-70b-instruct",
+        "label": "NVIDIA AI — Llama 3.3 70B (Gratuit)",
+        "provider": "nvidia",
+        "group": "6. NVIDIA AI",
+    },
     {
         "id": "nvidia_nim/qwen/qwen2.5-coder-32b-instruct",
         "label": "NVIDIA AI — Qwen 2.5 Coder 32B",
@@ -322,12 +402,6 @@ DEFAULT_MODELS = [
     {
         "id": "nvidia_nim/deepseek-ai/deepseek-r1",
         "label": "NVIDIA AI — DeepSeek R1",
-        "provider": "nvidia",
-        "group": "6. NVIDIA AI",
-    },
-    {
-        "id": "nvidia_nim/meta/llama-3.3-70b-instruct",
-        "label": "NVIDIA AI — Llama 3.3 70B",
         "provider": "nvidia",
         "group": "6. NVIDIA AI",
     },
@@ -406,6 +480,7 @@ def _is_boitier_code_folder(folder: Path) -> bool:
     return (resolved / "studio.py").is_file() and (
         resolved / "aider" / "studio" / "bridge.py"
     ).is_file()
+
 
 IGNORED_DIRS = {
     ".git",
@@ -555,7 +630,8 @@ class AiderStudioBridge:
 
         raw_mode = self.settings.get("mode", "code")
         self.mode = "ask" if raw_mode == "ask" else "code"
-        self.model_name = self.settings.get("model", "groq/llama-3.3-70b-versatile")
+        raw_model = str(self.settings.get("model", "groq/openai/gpt-oss-120b")).strip()
+        self.model_name = DEPRECATED_MODEL_MIGRATIONS.get(raw_model, raw_model)
         self.theme = self.settings.get("theme", "vscode-dark")
         self.font = self.settings.get("font", "vscode")
         self.chat_language = self.settings.get("chat_language", "fr")
@@ -578,8 +654,12 @@ class AiderStudioBridge:
         self._engine_error: Optional[str] = None
         self._github_account_cache: Optional[Dict] = None
         self._state_seq: int = 0
+        self._boot_id: str = uuid.uuid4().hex[:10]
         self._state_snapshot_cache: Optional[Dict] = None
-        if self._sanitize_stored_api_keys():
+        migrated_model = self.model_name != raw_model
+        if migrated_model:
+            self.settings["model"] = self.model_name
+        if self._sanitize_stored_api_keys() or migrated_model:
             self._save_settings()
         self._apply_env_keys()
         self._record_recent_project(self.root)
@@ -746,24 +826,63 @@ class AiderStudioBridge:
         cleaned_provs: List[str] = []
         for prov in list(stored.keys()):
             stored[prov] = self._clean_single_key(str(stored.get(prov, "")))
+            if not stored[prov]:
+                stored.pop(prov, None)
 
-        cf_vals = {
-            v
-            for v in (
-                stored.get("cloudflare", ""),
-                stored.get("cloudflare_account_id", ""),
-            )
-            if v
-        }
-        if cf_vals:
-            for prov, env_var in PROVIDER_ENV_MAP.items():
-                if prov in ("cloudflare", "cloudflare_account_id"):
+        gh_tok = str(self.settings.get("github_token", "")).strip()
+        cf_acc = stored.get("cloudflare_account_id", "")
+
+        # 1. Retire tout jeton GitHub (ghp_ / github_pat_) ou Account ID copié par erreur
+        for prov, env_var in PROVIDER_ENV_MAP.items():
+            if prov in NON_SECRET_PROVIDER_FIELDS:
+                continue
+            cur = stored.get(prov, "")
+            if not cur:
+                continue
+            is_gh = (gh_tok and cur == gh_tok) or cur.startswith(("ghp_", "github_pat_", "gho_"))
+            is_cf_acc = bool(cf_acc and cur == cf_acc)
+            if is_gh or is_cf_acc:
+                stored.pop(prov, None)
+                os.environ.pop(env_var, None)
+                cleaned_provs.append(prov)
+
+        # 2. Détecte une même valeur recopiée par Edge dans plusieurs services incompatibles
+        by_val: Dict[str, List[str]] = {}
+        for prov in PROVIDER_ENV_MAP:
+            if prov in NON_SECRET_PROVIDER_FIELDS:
+                continue
+            v = stored.get(prov, "")
+            if v:
+                by_val.setdefault(v, []).append(prov)
+
+        for val, provs in by_val.items():
+            # Mistral et Codestral peuvent légitimement partager une clé chez certains comptes
+            distinct_families = {
+                ("mistral_family" if p in ("mistral", "codestral") else p) for p in provs
+            }
+            if len(distinct_families) < 2:
+                continue
+
+            # Identifie l'unique propriétaire légitime éventuel grâce au préfixe connu
+            keep_prov: Optional[str] = None
+            for p_cand in provs:
+                pref = self.EXPECTED_KEY_PREFIXES.get(p_cand)
+                if pref and val.startswith(pref):
+                    keep_prov = p_cand
+                    break
+            if keep_prov is None and "cloudflare" in provs:
+                keep_prov = "cloudflare"
+
+            for p_item in provs:
+                if p_item == keep_prov:
                     continue
-                cur = stored.get(prov, "")
-                if cur and cur in cf_vals:
-                    stored.pop(prov, None)
-                    os.environ.pop(env_var, None)
-                    cleaned_provs.append(prov)
+                if keep_prov is not None or len(distinct_families) >= 3:
+                    stored.pop(p_item, None)
+                    env_v = PROVIDER_ENV_MAP.get(p_item)
+                    if env_v:
+                        os.environ.pop(env_v, None)
+                    cleaned_provs.append(p_item)
+
         self.settings["api_keys"] = stored
         return cleaned_provs
 
@@ -1103,9 +1222,10 @@ class AiderStudioBridge:
         return {"ok": True, "mode": normalized}
 
     def set_model(self, model_name: str) -> Dict:
-        clean = model_name.strip()
-        if not clean:
+        raw_clean = model_name.strip()
+        if not raw_clean:
             return {"ok": False, "error": "Nom de modèle vide."}
+        clean = DEPRECATED_MODEL_MIGRATIONS.get(raw_clean, raw_clean)
         self.model_name = clean
         self.settings["model"] = clean
         self._save_settings()
@@ -1207,6 +1327,35 @@ class AiderStudioBridge:
             "Vérifiez votre clé dans **Réglages** (bouton *Tester mes clés*)."
         )
 
+    def _short_relay_reason_fr(self, raw_err: str, prov_slug: Optional[str]) -> str:
+        low = (raw_err or "").lower()
+        label = PROVIDER_LABELS.get(prov_slug or "", prov_slug or "le service choisi")
+        if any(
+            k in low
+            for k in (
+                "401",
+                "invalid_api_key",
+                "api key not valid",
+                "authentication",
+                "unauthorized",
+                "invalid api key",
+                "incorrect api key",
+                "permissiondenied",
+            )
+        ):
+            return (
+                f"votre clé **{label}** a été refusée — ouvrez **Réglages** puis cliquez sur "
+                f"**Tester mes clés configurées** pour vérifier ou recoller la clé **{label}**"
+            )
+        if any(
+            k in low
+            for k in ("429", "rate_limit", "ratelimit", "quota", "resource_exhausted")
+        ):
+            return f"**{label}** a atteint sa limite gratuite momentanée"
+        if any(k in low for k in ("404", "not_found", "decommissioned", "does not exist")):
+            return f"le modèle demandé n'est pas actif sur votre compte **{label}**"
+        return f"**{label}** était momentanément indisponible"
+
     def test_configured_providers(self) -> Dict:
         """Vérifie en direct chacune des clés d'IA configurées dans Réglages."""
         try:
@@ -1214,57 +1363,89 @@ class AiderStudioBridge:
         except ImportError:
             return {"ok": False, "error": "Composants internes non installés.", "results": {}}
 
-        targets: List[Tuple[str, str]] = []
-        seen = set()
+        _patch_litellm_provider_quirks()
+
+        by_prov: Dict[str, List[str]] = {}
         for item in DEFAULT_MODELS:
             prov = item["provider"]
-            if prov in seen or not self._is_provider_ready(prov):
+            if not self._is_provider_ready(prov):
                 continue
-            seen.add(prov)
-            targets.append((prov, item["id"]))
+            by_prov.setdefault(prov, []).append(item["id"])
 
-        if not targets:
+        if not by_prov:
             return {
                 "ok": True,
                 "results": {},
                 "summary": "Aucune clé d'IA configurée pour le moment.",
             }
 
-        def _probe(pair: Tuple[str, str]) -> Tuple[str, Dict]:
-            prov, mod_id = pair
+        def _probe(pair: Tuple[str, List[str]]) -> Tuple[str, Dict]:
+            prov, mod_ids = pair
             label = PROVIDER_LABELS.get(prov, prov)
-            try:
-                kwargs: Dict = {
-                    "messages": [{"role": "user", "content": "Dis OK"}],
-                    "max_tokens": 6,
-                    "timeout": 12,
-                }
-                if mod_id.startswith("modelscope/"):
-                    kwargs["model"] = "openai/" + mod_id[len("modelscope/") :]
-                    kwargs["api_base"] = "https://api-inference.modelscope.cn/v1"
-                    kwargs["api_key"] = os.environ.get("MODELSCOPE_API_KEY", "")
-                else:
-                    kwargs["model"] = mod_id
-                litellm.completion(**kwargs)
-                return prov, {"ok": True, "label": label, "detail": "Opérationnel"}
-            except Exception as exc:
-                low = str(exc).lower()
-                if any(
-                    k in low
-                    for k in (
-                        "401",
-                        "invalid_api_key",
-                        "api key not valid",
-                        "authentication",
-                        "unauthorized",
+            last_exc: Optional[Exception] = None
+            for mod_id in mod_ids[:3]:
+                try:
+                    kwargs: Dict = {
+                        "messages": [{"role": "user", "content": "Dis OK"}],
+                        "max_tokens": 6,
+                        "timeout": 12,
+                    }
+                    if mod_id.startswith("modelscope/"):
+                        kwargs["model"] = "openai/" + mod_id[len("modelscope/") :]
+                        kwargs["api_base"] = "https://api-inference.modelscope.cn/v1"
+                        kwargs["api_key"] = os.environ.get("MODELSCOPE_API_KEY", "")
+                    else:
+                        kwargs["model"] = mod_id
+                    litellm.completion(**kwargs)
+                    return prov, {"ok": True, "label": label, "detail": "Opérationnel"}
+                except Exception as exc:
+                    last_exc = exc
+                    low_e = str(exc).lower()
+                    if any(k in low_e for k in ("404", "not_found", "decommissioned")):
+                        continue
+                    break
+
+            # Cas fréquent Mistral : clé créée dans l'onglet Codestral collée dans Mistral Studio
+            if prov == "mistral" and os.environ.get("MISTRAL_API_KEY"):
+                try:
+                    litellm.completion(
+                        model="codestral/codestral-latest",
+                        api_key=os.environ.get("MISTRAL_API_KEY", ""),
+                        messages=[{"role": "user", "content": "Dis OK"}],
+                        max_tokens=6,
+                        timeout=12,
                     )
-                ):
-                    reason = "Clé refusée — vérifiez et recollez votre clé"
-                elif any(k in low for k in ("429", "rate_limit", "quota", "resource_exhausted")):
-                    reason = "Clé reconnue (quota gratuit momentanément plein)"
-                else:
-                    reason = f"Erreur ({str(exc)[:70]})"
-                return prov, {"ok": False, "label": label, "detail": reason}
+                    os.environ["CODESTRAL_API_KEY"] = os.environ["MISTRAL_API_KEY"]
+                    return (
+                        prov,
+                        {
+                            "ok": True,
+                            "label": label,
+                            "detail": "Opérationnel (clé Codestral reconnue)",
+                        },
+                    )
+                except Exception:
+                    pass
+
+            low = str(last_exc or "").lower()
+            if any(
+                k in low
+                for k in (
+                    "401",
+                    "invalid_api_key",
+                    "api key not valid",
+                    "authentication",
+                    "unauthorized",
+                )
+            ):
+                reason = "Clé refusée — videz cette case et recollez votre vraie clé"
+            elif any(k in low for k in ("429", "rate_limit", "quota", "resource_exhausted")):
+                reason = "Clé reconnue (quota gratuit momentanément plein)"
+            else:
+                reason = f"Erreur ({str(last_exc)[:70]})"
+            return prov, {"ok": False, "label": label, "detail": reason}
+
+        targets = list(by_prov.items())
 
         results: Dict[str, Dict] = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
@@ -1551,6 +1732,8 @@ class AiderStudioBridge:
                 "vision",
                 "pixtral",
                 "llama-4-scout",
+                "qwen3.8-27b",
+                "gemma-4",
                 "gemini-",
                 "gpt-4o",
                 "sonnet",
@@ -1682,6 +1865,7 @@ class AiderStudioBridge:
                 repo = None
 
         _install_lightweight_runtime_guards()
+        _patch_litellm_provider_quirks()
         fnames = [str(self.root / f) for f in sorted(self.editable_files)]
         ro_fnames = [str(self.root / f) for f in sorted(self.readonly_files)]
         large_unselected = (
@@ -2035,7 +2219,7 @@ class AiderStudioBridge:
                 if vision_override is not None and chosen_fmt == "architect":
                     chosen_fmt = None
 
-                switched_permanently = False
+                primary_prov = self._provider_for_model(self.model_name)
                 last_run_exc: Optional[Exception] = None
                 try:
                     coder = self._ensure_coder(chosen_fmt)
@@ -2058,15 +2242,83 @@ class AiderStudioBridge:
                         last_run_exc is not None
                         or (self._coder_io and self._coder_io.captured_errors)
                     )
+                    primary_err_raw = (
+                        str(last_run_exc)
+                        if last_run_exc is not None
+                        else "\n".join(
+                            (self._coder_io.captured_errors if self._coder_io else [])[-2:]
+                        )
+                    )
 
+                    # 1. Avant de changer de service, teste les variantes du MÊME service configuré
+                    if not reply_text.strip() and had_err and primary_prov:
+                        same_prov_candidates: List[Dict] = [
+                            m
+                            for m in DEFAULT_MODELS
+                            if m["provider"] == primary_prov
+                            and m["id"] != self.model_name
+                            and (not has_images or m.get("vision"))
+                        ]
+                        if (
+                            primary_prov == "mistral"
+                            and not has_images
+                            and os.environ.get("MISTRAL_API_KEY")
+                            and not os.environ.get("CODESTRAL_API_KEY")
+                        ):
+                            os.environ["CODESTRAL_API_KEY"] = os.environ["MISTRAL_API_KEY"]
+                            same_prov_candidates.append(
+                                {
+                                    "id": "codestral/codestral-latest",
+                                    "label": "Mistral Codestral",
+                                    "provider": "codestral",
+                                }
+                            )
+                        low_p = primary_err_raw.lower()
+                        is_auth_err = any(
+                            k in low_p
+                            for k in (
+                                "401",
+                                "invalid_api_key",
+                                "api key not valid",
+                                "authentication",
+                                "unauthorized",
+                            )
+                        )
+                        for alt in same_prov_candidates:
+                            if is_auth_err and alt["provider"] == primary_prov:
+                                continue
+                            self.model_name = alt["id"]
+                            self._stash_coder_history()
+                            coder = self._ensure_coder(chosen_fmt)
+                            self._sync_files_to_coder()
+                            self._apply_boitier_context_to_coder(coder)
+                            if self._coder_io is not None:
+                                self._coder_io.captured_notices.clear()
+                                self._coder_io.captured_errors.clear()
+                            prev_cost = float(getattr(coder, "total_cost", 0.0) or 0.0)
+                            try:
+                                reply_text = coder.run(with_message=full_prompt) or ""
+                                last_run_exc = None
+                            except Exception as alt_exc:
+                                reply_text = ""
+                                last_run_exc = alt_exc
+                                continue
+                            if reply_text.strip() or not (
+                                self._coder_io and self._coder_io.captured_errors
+                            ):
+                                had_err = False
+                                if vision_override is None and not has_images:
+                                    original_model_name = alt["id"]
+                                    self.settings["model"] = alt["id"]
+                                    self._save_settings()
+                                break
+
+                    # 2. Relais inter-services transparent (sans écraser le choix permanent)
                     fallback_note = ""
                     if not reply_text.strip() and had_err and fallbacks:
+                        reason_fr = self._short_relay_reason_fr(primary_err_raw, primary_prov)
                         for candidate in fallbacks:
                             self.model_name = candidate["id"]
-                            if vision_override is None and not has_images:
-                                self.settings["model"] = self.model_name
-                                self._save_settings()
-                                switched_permanently = True
                             self._stash_coder_history()
                             coder = self._ensure_coder(chosen_fmt)
                             self._sync_files_to_coder()
@@ -2086,16 +2338,15 @@ class AiderStudioBridge:
                                 self._coder_io and self._coder_io.captured_errors
                             ):
                                 fallback_note = (
-                                    f"*Relais automatique activé vers **{candidate['label']}** "
-                                    "(le service précédent était momentanément indisponible).*\n\n"
+                                    f"*Relais automatique vers **{candidate['label']}** "
+                                    f"({reason_fr}).*\n\n"
                                 )
                                 break
                     if not reply_text.strip() and last_run_exc is not None:
                         raise last_run_exc
                 finally:
                     base_coder.RETRY_TIMEOUT = orig_timeout
-                    if (vision_override is not None or has_images) and not switched_permanently:
-                        self.model_name = original_model_name
+                    self.model_name = original_model_name
 
                 if not reply_text.strip() and self._coder_io and self._coder_io.captured_notices:
                     raw_notices = "\n".join(self._coder_io.captured_notices[-4:])
@@ -2753,6 +3004,8 @@ class AiderStudioBridge:
         self._state_seq += 1
         return {
             "state_seq": self._state_seq,
+            "boot_id": self._boot_id,
+            "backend_version": STUDIO_BACKEND_VERSION,
             "project_name": self._display_project_name(),
             "project_path": root_key,
             "is_git_repo": is_git,

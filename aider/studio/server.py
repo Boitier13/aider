@@ -39,7 +39,15 @@ MIME_TYPES = {
 
 
 class StudioHTTPServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                pass
+        super().server_bind()
 
     def __init__(self, server_address, handler_class, bridge: AiderStudioBridge):
         super().__init__(server_address, handler_class)
@@ -410,7 +418,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "restarting": True})
 
             def _respawn_server() -> None:
-                time.sleep(0.25)
+                time.sleep(0.2)
                 try:
                     srv.shutdown()
                     srv.server_close()
@@ -428,11 +436,15 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     "--root",
                     root_arg,
                 ]
+                child_env = dict(os.environ)
+                child_env["BOITIER_RESTARTING"] = "1"
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
                 try:
                     subprocess.Popen(
                         cmd,
                         cwd=str(studio_entry.parent),
+                        env=child_env,
+                        close_fds=True,
                         creationflags=flags,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
@@ -450,14 +462,27 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
 
 def _find_available_port(host: str, preferred_port: int) -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.bind((host, preferred_port))
-            return preferred_port
-        except OSError:
-            sock.bind((host, 0))
-            return sock.getsockname()[1]
+    restarting = os.environ.get("BOITIER_RESTARTING") == "1"
+    attempts = 16 if restarting else 1
+    for idx in range(attempts):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                except OSError:
+                    pass
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((host, preferred_port))
+                return preferred_port
+            except OSError:
+                if idx + 1 < attempts:
+                    time.sleep(0.2)
+                    continue
+                sock.bind((host, 0))
+                return sock.getsockname()[1]
+    return preferred_port
 
 
 def find_desktop_app_browser() -> Optional[str]:
