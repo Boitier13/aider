@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="light" data-font="inter">
+<html lang="fr" data-theme="vscode-dark" data-font="vscode">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,17 +9,23 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     rel="stylesheet"
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
   />
   <script>
     (function () {
       try {
-        var savedTheme = localStorage.getItem("boitier_code_theme");
-        var savedFont = localStorage.getItem("boitier_code_font");
-        if (savedTheme === "light" || savedTheme === "dark") {
+        var savedTheme = localStorage.getItem("boitier_code_theme_v2");
+        var savedFont = localStorage.getItem("boitier_code_font_v2");
+        if (
+          savedTheme === "vscode-dark" ||
+          savedTheme === "vscode-light" ||
+          savedTheme === "light" ||
+          savedTheme === "dark"
+        ) {
           document.documentElement.setAttribute("data-theme", savedTheme);
         }
         if (
+          savedFont === "vscode" ||
           savedFont === "inter" ||
           savedFont === "georgia" ||
           savedFont === "sans" ||
@@ -30,11 +36,11 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
 
-  <!-- Barre supérieure épurée -->
+  <!-- Barre supérieure épurée style VS Code -->
   <header class="topbar">
     <div class="brand-group">
       <div class="brand">
@@ -102,6 +108,7 @@
         onclick="openGithubModal()"
         title="Synchronisation GitHub et gestion des dépôts"
       >
+        <span class="gh-state-dot" id="githubTopDot"></span>
         <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.57 7.18 9.96.53.1.72-.23.72-.51v-1.8c-2.92.64-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.05.08 1.61 1.08 1.61 1.08.94 1.6 2.46 1.14 3.06.87.09-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.27-.47-1.34.1-2.79 0 0 .88-.28 2.89 1.08a10.03 10.03 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.79.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.71.97.71 1.96v2.9c0 .28.19.61.73.51A10.51 10.51 0 0 0 22.5 12c0-5.8-4.7-10.5-10.5-10.5Z" />
         </svg>
@@ -109,7 +116,7 @@
         <span class="gh-sync-pill" id="githubSyncBadge" style="display:none;">0</span>
       </button>
 
-      <button class="icon-btn" onclick="openLivePreviewTab()" title="Visualiser l'application développée en direct">
+      <button class="icon-btn" onclick="openLivePreviewTab()" title="Visualiser l'application développée (Ordinateur, Android, iPhone)">
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
           <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -126,7 +133,7 @@
         <span>Panneau</span>
       </button>
 
-      <button class="icon-btn" onclick="openSettingsModal()" title="Apparence, police et clés d'IA">
+      <button class="icon-btn" onclick="openSettingsModal()" title="Thèmes, police et clés d'IA">
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"></circle>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -136,213 +143,468 @@
     </div>
   </header>
 
-  <!-- Espace de travail principal -->
-  <main class="workspace" id="workspace">
+  <!-- Corps principal façon Visual Studio Code (Barre d'activité gauche + Espace 3 colonnes) -->
+  <div class="workbench">
 
-    <!-- Colonne gauche : Fichiers du projet & Outils -->
-    <aside class="sidebar">
-      <div class="files-section">
-        <div class="section-header">
-          <span>Fichiers du projet</span>
-          <span id="selectedCount">0 actif</span>
-        </div>
-        <div class="search-wrap">
-          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input
-            type="text"
-            class="search-box"
-            id="fileSearch"
-            placeholder="Rechercher un fichier..."
-            oninput="renderFileList()"
-          />
-        </div>
-        <div class="file-list" id="fileList"></div>
-      </div>
-
-      <div class="tools-section">
-        <div class="section-header">
-          <span>Actions rapides</span>
-        </div>
-        <div class="quick-actions">
-          <button class="action-card" onclick="openWebModal()">
-            <span class="action-icon-box">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="2" y1="12" x2="22" y2="12"></line>
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-              </svg>
-            </span>
-            <span>Importer page web</span>
-          </button>
-          <button class="action-card" onclick="triggerImageUpload()">
-            <span class="action-icon-box">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                <polyline points="21 15 16 10 5 21"></polyline>
-              </svg>
-            </span>
-            <span>Joindre une image</span>
-          </button>
-          <button class="action-card" onclick="runProjectCheck()">
-            <span class="action-icon-box">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-                <polyline points="22 4 12 14.01 9 11.01"></polyline>
-              </svg>
-            </span>
-            <span>Vérifier erreurs</span>
-          </button>
-          <button class="action-card" onclick="resetConversation()">
-            <span class="action-icon-box">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="1 4 1 10 7 10"></polyline>
-                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-              </svg>
-            </span>
-            <span>Nouvelle session</span>
-          </button>
-        </div>
-        <input
-          type="file"
-          id="hiddenImageInput"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          style="display:none"
-          onchange="handleImageSelected(event)"
-        />
-      </div>
-
-      <div class="helper-box">
-        <strong>Fonctionnement simplifié</strong>
-        Cochez les fichiers à prendre en compte dans la liste ci-dessus, puis décrivez votre objectif en français dans la conversation.
-      </div>
-    </aside>
-
-    <!-- Zone centrale : Discussion -->
-    <section class="chat-area">
-      <div class="mode-banner" id="modeBanner">
-        <span><strong>Mode Construire / Modifier :</strong> BOITIER-CODE réfléchit à votre demande, crée ou modifie les fichiers sélectionnés et sauvegarde chaque étape.</span>
-      </div>
-
-      <div class="messages" id="messages"></div>
-
-      <div class="composer-wrap">
-        <div class="suggestions">
-          <button class="suggestion-pill" onclick="fillPrompt('Explique-moi simplement comment est organisé ce projet')">
-            Expliquer l'organisation du projet
-          </button>
-          <button class="suggestion-pill" onclick="fillPrompt('Améliore la présentation visuelle des fichiers sélectionnés')">
-            Améliorer la présentation visuelle
-          </button>
-          <button class="suggestion-pill" onclick="fillPrompt('Vérifie s\'il y a des erreurs à corriger dans les fichiers sélectionnés')">
-            Vérifier les erreurs potentielles
-          </button>
-        </div>
-        <div class="composer">
-          <textarea
-            id="chatInput"
-            rows="1"
-            placeholder="Décrivez en français ce que vous souhaitez créer ou modifier..."
-            onkeydown="handleComposerKey(event)"
-          ></textarea>
-          <button class="send-btn" id="sendBtn" onclick="sendChat()">Envoyer</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Colonne droite : Modifications, Aperçu en direct, Historique & Fichier -->
-    <aside class="inspector" id="inspector">
-      <div class="inspector-tabs">
-        <button class="tab-btn active" id="tabBtnDiff" onclick="switchInspectorTab('diff')">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          <span>Modifications</span>
-        </button>
-        <button class="tab-btn" id="tabBtnPreview" onclick="switchInspectorTab('preview')">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-            <line x1="8" y1="21" x2="16" y2="21"></line>
-            <line x1="12" y1="17" x2="12" y2="21"></line>
-          </svg>
-          <span>Aperçu</span>
-        </button>
-        <button class="tab-btn" id="tabBtnHistory" onclick="switchInspectorTab('history')">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polyline points="12 6 12 12 16 14"></polyline>
-          </svg>
-          <span>Historique (<span id="commitsCount">0</span>)</span>
-        </button>
-        <button class="tab-btn" id="tabBtnFile" onclick="switchInspectorTab('file')">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Fine barre verticale d'activité à l'extrême gauche (style VS Code) -->
+    <nav class="activity-bar" aria-label="Navigation rapide">
+      <div class="activity-top">
+        <button
+          class="activity-btn active"
+          id="actBtnFiles"
+          onclick="toggleLeftSidebar()"
+          title="Explorateur de fichiers (afficher / replier)"
+        >
+          <svg class="activity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="8" y1="13" x2="16" y2="13"></line>
+            <line x1="8" y1="17" x2="13" y2="17"></line>
           </svg>
-          <span>Fichier</span>
+        </button>
+
+        <button
+          class="activity-btn"
+          id="actBtnNew"
+          onclick="openNewProjectShortcut()"
+          title="Créer un nouveau projet vierge"
+        >
+          <svg class="activity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            <line x1="12" y1="11" x2="12" y2="17"></line>
+            <line x1="9" y1="14" x2="15" y2="14"></line>
+          </svg>
+        </button>
+
+        <button
+          class="activity-btn"
+          id="actBtnGithub"
+          onclick="openGithubModal()"
+          title="Synchronisation GitHub et projets"
+        >
+          <svg class="activity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="6" y1="3" x2="6" y2="15"></line>
+            <circle cx="18" cy="6" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <path d="M18 9a9 9 0 0 1-9 9"></path>
+          </svg>
+          <span class="activity-badge" id="actGithubBadge" style="display:none;">0</span>
+        </button>
+
+        <button
+          class="activity-btn"
+          id="actBtnPreview"
+          onclick="openLivePreviewTab()"
+          title="Aperçu en direct (Ordinateur, Android, iPhone)"
+        >
+          <svg class="activity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+            <line x1="12" y1="18" x2="12.01" y2="18"></line>
+          </svg>
+        </button>
+
+        <button
+          class="activity-btn"
+          id="actBtnDiff"
+          onclick="switchInspectorTab('diff')"
+          title="Voir les modifications Avant / Après"
+        >
+          <svg class="activity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <line x1="12" y1="3" x2="12" y2="21"></line>
+          </svg>
         </button>
       </div>
 
-      <div class="inspector-body" id="tabDiff"></div>
+      <div class="activity-bottom">
+        <button
+          class="activity-btn"
+          id="actBtnSettings"
+          onclick="openSettingsModal()"
+          title="Réglages (Thèmes VS Code, police et clés d'IA)"
+        >
+          <svg class="activity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </nav>
 
-      <!-- Onglet Aperçu en direct des applications développées -->
-      <div class="inspector-body" id="tabPreview" style="display:none;">
-        <div class="preview-toolbar">
-          <select id="previewModeSelect" class="control-select" style="flex:1; min-width:130px;" onchange="updatePreviewFrame()">
-            <option value="static">Page HTML du projet</option>
-            <option value="port">Serveur local (Port)</option>
-          </select>
-          <select id="previewFileSelect" class="control-select" style="flex:1; min-width:120px;" onchange="updatePreviewFrame()">
-            <option value="">index.html</option>
-          </select>
-          <input
-            type="number"
-            id="previewPortInput"
-            value="3000"
-            min="1024"
-            max="65535"
-            style="display:none; width:82px; padding:5px 8px; border-radius:7px; border:1px solid var(--border); background:var(--bg-input); font-size:12.5px;"
-            title="Port de l'application locale (ex: 3000, 5000, 8000)"
-            onchange="updatePreviewFrame()"
-          />
-          <button class="btn-small" onclick="reloadPreviewFrame()" title="Actualiser l'aperçu">
-            Actualiser
-          </button>
-          <button class="btn-small" id="expandPreviewBtn" onclick="toggleWidePreview()" title="Agrandir ou réduire la largeur de l'aperçu">
-            Élargir
-          </button>
-          <a
-            id="openPreviewExternal"
-            href="/preview/"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn-small"
-            style="text-decoration:none;"
-            title="Ouvrir dans un nouvel onglet plein écran"
-          >
-            Plein écran
-          </a>
+    <!-- Espace de travail principal à 3 colonnes -->
+    <main class="workspace" id="workspace">
+
+      <!-- Colonne gauche : Explorateur de fichiers par dossiers & Actions rapides -->
+      <aside class="sidebar" id="leftSidebar">
+        <div class="files-section">
+          <div class="section-header">
+            <span>Explorateur du projet</span>
+            <div class="explorer-tools">
+              <span class="selected-pill" id="selectedCount">0 actif</span>
+              <button
+                class="mini-icon-btn"
+                id="toggleTreeBtn"
+                onclick="toggleExplorerViewMode()"
+                title="Basculer entre l'affichage par dossiers et la liste simple"
+              >
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+              </button>
+              <button
+                class="mini-icon-btn"
+                id="expandAllFoldersBtn"
+                onclick="toggleAllFolders()"
+                title="Déplier ou replier tous les dossiers"
+              >
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="7 13 12 18 17 13"></polyline>
+                  <polyline points="7 6 12 11 17 6"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              type="text"
+              class="search-box"
+              id="fileSearch"
+              placeholder="Rechercher un fichier..."
+              oninput="renderFileList()"
+            />
+          </div>
+          <div class="file-list" id="fileList"></div>
         </div>
-        <iframe
-          id="livePreviewFrame"
-          class="preview-iframe"
-          src="about:blank"
-          title="Aperçu en direct de l'application"
-        ></iframe>
-      </div>
 
-      <div class="inspector-body" id="tabHistory" style="display:none;"></div>
-      <div class="inspector-body" id="tabFile" style="display:none;">
-        <p style="font-size:13px; color:var(--text-muted);">
-          Cliquez sur le bouton d'aperçu à droite d'un fichier dans la colonne de gauche pour afficher son contenu ici.
-        </p>
-      </div>
-    </aside>
-  </main>
+        <div class="tools-section">
+          <div class="section-header">
+            <span>Actions rapides</span>
+          </div>
+          <div class="quick-actions">
+            <button class="action-card" onclick="openWebModal()">
+              <span class="action-icon-box icon-cyan">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="2" y1="12" x2="22" y2="12"></line>
+                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                </svg>
+              </span>
+              <span>Importer page web</span>
+            </button>
+            <button class="action-card" onclick="triggerImageUpload()">
+              <span class="action-icon-box icon-violet">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                  <polyline points="21 15 16 10 5 21"></polyline>
+                </svg>
+              </span>
+              <span>Joindre une image</span>
+            </button>
+            <button class="action-card" onclick="runProjectCheck()">
+              <span class="action-icon-box icon-emerald">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                  <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+              </span>
+              <span>Vérifier erreurs</span>
+            </button>
+            <button class="action-card" onclick="resetConversation()">
+              <span class="action-icon-box icon-amber">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="1 4 1 10 7 10"></polyline>
+                  <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                </svg>
+              </span>
+              <span>Nouvelle session</span>
+            </button>
+          </div>
+          <input
+            type="file"
+            id="hiddenImageInput"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            style="display:none"
+            onchange="handleImageSelected(event)"
+          />
+        </div>
+
+        <div class="helper-box">
+          <strong>Fonctionnement simplifié</strong>
+          <span class="helper-italic">Cochez les fichiers à prendre en compte dans l'explorateur ci-dessus, puis décrivez votre objectif en français dans la conversation.</span>
+        </div>
+      </aside>
+
+      <!-- Zone centrale : Discussion -->
+      <section class="chat-area">
+        <div class="mode-banner mode-code" id="modeBanner">
+          <span><span class="mode-banner-title">Mode Construire / Modifier :</span> <span class="mode-banner-desc">BOITIER-CODE réfléchit à votre demande, crée ou modifie les fichiers sélectionnés et sauvegarde chaque étape.</span></span>
+        </div>
+
+        <div class="messages" id="messages"></div>
+
+        <div class="composer-wrap">
+          <div class="suggestions">
+            <button class="suggestion-pill" onclick="fillPrompt('Explique-moi simplement comment est organisé ce projet')">
+              Expliquer l'organisation du projet
+            </button>
+            <button class="suggestion-pill" onclick="fillPrompt('Adapte cette application pour qu\'elle soit agréable sur téléphone Android et iPhone')">
+              Adapter pour mobile (Android / iPhone)
+            </button>
+            <button class="suggestion-pill" onclick="fillPrompt('Vérifie s\'il y a des erreurs à corriger dans les fichiers sélectionnés')">
+              Vérifier les erreurs potentielles
+            </button>
+          </div>
+          <div class="composer">
+            <textarea
+              id="chatInput"
+              rows="1"
+              placeholder="Décrivez en français ce que vous souhaitez créer ou modifier..."
+              onkeydown="handleComposerKey(event)"
+            ></textarea>
+            <button class="send-btn" id="sendBtn" onclick="sendChat()">Envoyer</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Colonne droite : Modifications, Aperçu (Ordinateur / Android / iPhone), Historique & Fichier -->
+      <aside class="inspector" id="inspector">
+        <div class="inspector-tabs">
+          <button class="tab-btn active" id="tabBtnDiff" onclick="switchInspectorTab('diff')">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>Modifications</span>
+          </button>
+          <button class="tab-btn" id="tabBtnPreview" onclick="switchInspectorTab('preview')">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+              <line x1="8" y1="21" x2="16" y2="21"></line>
+              <line x1="12" y1="17" x2="12" y2="21"></line>
+            </svg>
+            <span>Aperçu</span>
+          </button>
+          <button class="tab-btn" id="tabBtnHistory" onclick="switchInspectorTab('history')">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span>Historique (<span id="commitsCount">0</span>)</span>
+          </button>
+          <button class="tab-btn" id="tabBtnFile" onclick="switchInspectorTab('file')">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+            </svg>
+            <span>Fichier</span>
+          </button>
+        </div>
+
+        <div class="inspector-body" id="tabDiff"></div>
+
+        <!-- Onglet Aperçu en direct des applications (Ordinateur, Android, iPhone) -->
+        <div class="inspector-body preview-panel-body" id="tabPreview" style="display:none;">
+          <div class="preview-toolbar">
+            <select id="previewModeSelect" class="control-select" style="flex:1; min-width:125px;" onchange="updatePreviewFrame()">
+              <option value="static">Page HTML du projet</option>
+              <option value="port">Serveur local (Port)</option>
+            </select>
+            <select id="previewFileSelect" class="control-select" style="flex:1; min-width:115px;" onchange="updatePreviewFrame()">
+              <option value="">index.html</option>
+            </select>
+            <input
+              type="number"
+              id="previewPortInput"
+              value="3000"
+              min="1024"
+              max="65535"
+              style="display:none; width:80px; padding:5px 8px; border-radius:6px; border:1px solid var(--border); background:var(--bg-input); font-size:12px;"
+              title="Port de l'application locale (ex: 3000, 5000, 8000)"
+              onchange="updatePreviewFrame()"
+            />
+            <button class="btn-small" onclick="reloadPreviewFrame()" title="Actualiser l'aperçu">
+              Actualiser
+            </button>
+            <button class="btn-small" id="expandPreviewBtn" onclick="toggleWidePreview()" title="Agrandir ou réduire la largeur de l'aperçu">
+              Élargir
+            </button>
+            <a
+              id="openPreviewExternal"
+              href="/preview/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn-small"
+              style="text-decoration:none;"
+              title="Ouvrir dans un nouvel onglet plein écran"
+            >
+              Plein écran
+            </a>
+          </div>
+
+          <!-- Sélecteur de format d'écran : Ordinateur / Android / iPhone -->
+          <div class="device-toolbar" role="group" aria-label="Format d'écran de l'aperçu">
+            <div class="device-buttons">
+              <button
+                class="device-btn active"
+                id="devBtnDesktop"
+                onclick="setPreviewDevice('desktop')"
+                title="Affichage écran d'ordinateur"
+              >
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                  <line x1="8" y1="21" x2="16" y2="21"></line>
+                  <line x1="12" y1="17" x2="12" y2="21"></line>
+                </svg>
+                <span>Ordinateur</span>
+              </button>
+              <button
+                class="device-btn"
+                id="devBtnAndroid"
+                onclick="setPreviewDevice('android')"
+                title="Simuler un écran de téléphone Android (360 × 780)"
+              >
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="2" width="12" height="20" rx="2" ry="2"></rect>
+                  <circle cx="12" cy="5" r="0.7" fill="currentColor"></circle>
+                  <line x1="10" y1="19" x2="14" y2="19"></line>
+                </svg>
+                <span>Android</span>
+              </button>
+              <button
+                class="device-btn"
+                id="devBtnIphone"
+                onclick="setPreviewDevice('iphone')"
+                title="Simuler un écran d'iPhone Apple (390 × 844)"
+              >
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="2" width="12" height="20" rx="3.2" ry="3.2"></rect>
+                  <line x1="10.5" y1="5" x2="13.5" y2="5"></line>
+                  <line x1="10" y1="19" x2="14" y2="19"></line>
+                </svg>
+                <span>iPhone</span>
+              </button>
+            </div>
+
+            <div class="device-meta">
+              <button
+                class="btn-small"
+                id="devRotateBtn"
+                style="display:none; padding:4px 8px; font-size:11.5px;"
+                onclick="toggleDeviceOrientation()"
+                title="Pivoter le téléphone (Portrait / Paysage)"
+              >
+                Pivoter
+              </button>
+              <span class="device-size-pill" id="deviceSizeLabel">Plein écran</span>
+            </div>
+          </div>
+
+          <!-- Scène d'aperçu avec châssis téléphone optionnel -->
+          <div class="preview-stage device-desktop" id="previewStage">
+            <div class="device-frame" id="deviceFrame">
+              <div class="device-top-bezel" aria-hidden="true">
+                <span class="device-clock">09:41</span>
+                <span class="device-camera"></span>
+                <span class="device-signal">5G · 100%</span>
+              </div>
+              <iframe
+                id="livePreviewFrame"
+                class="preview-iframe"
+                src="about:blank"
+                title="Aperçu en direct de l'application"
+              ></iframe>
+              <div class="device-bottom-bezel" aria-hidden="true">
+                <span class="device-gesture-bar"></span>
+              </div>
+            </div>
+            <p class="mobile-preview-note" id="mobilePreviewNote" style="display:none;">
+              Vue mobile simulée instantanément sans alourdir votre ordinateur. Pour obtenir un fichier installable sur téléphone, publiez votre projet via GitHub.
+            </p>
+          </div>
+        </div>
+
+        <div class="inspector-body" id="tabHistory" style="display:none;"></div>
+        <div class="inspector-body" id="tabFile" style="display:none;">
+          <p class="empty-hint">
+            Cliquez sur l'icône d'aperçu à droite d'un fichier dans l'explorateur pour afficher son contenu ici.
+          </p>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Fine barre d'état informative tout en bas (style Visual Studio Code) -->
+  <footer class="statusbar" role="status" aria-label="Informations sur le projet">
+    <div class="statusbar-left">
+      <button
+        class="status-item clickable"
+        id="sbGithub"
+        onclick="openGithubModal()"
+        title="État GitHub du projet — Cliquez pour synchroniser"
+      >
+        <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="6" y1="3" x2="6" y2="15"></line>
+          <circle cx="18" cy="6" r="3"></circle>
+          <circle cx="6" cy="18" r="3"></circle>
+          <path d="M18 9a9 9 0 0 1-9 9"></path>
+        </svg>
+        <span id="sbBranchText">main</span>
+        <span class="status-sep">·</span>
+        <span id="sbSyncText">Vérification...</span>
+      </button>
+
+      <button
+        class="status-item clickable"
+        onclick="openGithubModal()"
+        title="Projet actuellement ouvert"
+      >
+        <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span id="sbProjectText">BOITIER-CODE</span>
+      </button>
+
+      <span class="status-item" title="Nombre de fichiers cochés pour l'IA">
+        <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="9 11 12 14 22 4"></polyline>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+        </svg>
+        <span id="sbFilesText">0 fichier coché</span>
+      </span>
+    </div>
+
+    <div class="statusbar-right">
+      <span class="status-item" id="sbLiveStatus" title="État actuel de l'assistant">
+        <span class="sb-live-dot" id="sbLiveDot"></span>
+        <span id="sbLiveText">Prêt</span>
+      </span>
+
+      <span class="status-item" id="sbModeInfo" title="Mode de travail actif">
+        <span id="sbModeText">Mode : Construire / Modifier</span>
+      </span>
+
+      <button
+        class="status-item clickable"
+        onclick="document.getElementById('modelSelect').focus()"
+        title="Service d'intelligence artificielle actif"
+      >
+        <span id="sbModelText">Groq — Llama 3.3 70B</span>
+      </button>
+
+      <button
+        class="status-item clickable"
+        onclick="openSettingsModal()"
+        title="Apparence visuelle active — Cliquez pour changer de thème"
+      >
+        <span id="sbThemeText">VS Code Sombre</span>
+      </button>
+    </div>
+  </footer>
 
   <!-- Fenêtre modale : Réglages -->
   <div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettingsModal()">
@@ -354,16 +616,19 @@
 
       <div class="form-row">
         <div class="form-group">
-          <label for="modalThemeSelect">Apparence visuelle</label>
+          <label for="modalThemeSelect">Apparence visuelle (Thème)</label>
           <select id="modalThemeSelect" onchange="previewAppearanceFromModal()">
-            <option value="light">Version claire (Par défaut)</option>
-            <option value="dark">Version sombre</option>
+            <option value="vscode-dark">VS Code Sombre — Dark Modern (Par défaut)</option>
+            <option value="vscode-light">VS Code Clair — Light Modern</option>
+            <option value="light">BOITIER-CODE Clair</option>
+            <option value="dark">BOITIER-CODE Sombre</option>
           </select>
         </div>
         <div class="form-group">
           <label for="modalFontSelect">Police d'écriture</label>
           <select id="modalFontSelect" onchange="previewAppearanceFromModal()">
-            <option value="inter">Inter (Par défaut)</option>
+            <option value="vscode">Style VS Code — Segoe UI (Par défaut)</option>
+            <option value="inter">Inter</option>
             <option value="georgia">Georgia</option>
             <option value="sans">Sans-serif</option>
             <option value="serif">Serif classique</option>
@@ -452,7 +717,7 @@
       </div>
 
       <details style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
-        <summary style="cursor:pointer; font-weight:600; padding:4px 0;">
+        <summary style="cursor:pointer; font-weight:500; padding:4px 0;">
           Autres services optionnels (Claude, ChatGPT, DeepSeek)
         </summary>
         <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
@@ -554,7 +819,7 @@
         </div>
 
         <details id="ghLinkDetails" style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
-          <summary style="cursor:pointer; font-weight:600; padding:3px 0;">
+          <summary style="cursor:pointer; font-weight:500; padding:3px 0;">
             Relier ce dossier à un dépôt existant ou créer un nouveau dépôt GitHub
           </summary>
           <div style="display:flex; flex-direction:column; gap:9px; margin-top:8px;">
@@ -597,7 +862,7 @@
         </div>
 
         <div class="form-group">
-          <label for="blankProjectNameInput">Démarrer un nouveau projet vierge (prêt avec aperçu en direct)</label>
+          <label for="blankProjectNameInput">Démarrer un nouveau projet vierge (prêt avec aperçu ordinateur &amp; mobile)</label>
           <div style="display:flex; gap:8px;">
             <input
               type="text"
@@ -652,7 +917,7 @@
         </div>
 
         <div id="recentProjectsSection" style="display:none;">
-          <div style="font-size:12px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">
+          <div style="font-size:12px; font-weight:500; color:var(--text-muted); margin-bottom:5px;">
             Projets récents :
           </div>
           <div class="recent-projects-wrap" id="recentProjectsList"></div>
@@ -689,7 +954,7 @@
             href="https://github.com/settings/tokens/new?description=BOITIER-CODE&scopes=repo"
             target="_blank"
             rel="noopener noreferrer"
-            style="color:var(--accent); font-weight:600;"
+            style="color:var(--accent); font-weight:500;"
           >
             Ouvrir la page officielle GitHub Tokens (sélectionner l'autorisation « repo »)
           </a>.
@@ -700,6 +965,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>
