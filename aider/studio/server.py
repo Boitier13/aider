@@ -18,7 +18,7 @@ from typing import Optional
 from .bridge import AiderStudioBridge
 
 STATIC_DIR = Path(__file__).parent / "static"
-MAX_BODY_BYTES = 12 * 1024 * 1024
+MAX_BODY_BYTES = 18 * 1024 * 1024
 
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -28,6 +28,11 @@ MIME_TYPES = {
     ".webmanifest": "application/manifest+json; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".pdf": "application/pdf",
     ".ico": "image/x-icon",
 }
 
@@ -191,6 +196,23 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._serve_static(rel)
             return
 
+        if path.startswith("/uploads/"):
+            raw_name = urllib.parse.unquote(path[len("/uploads/") :]).lstrip("/")
+            uploads_dir = (self.server.bridge.root / ".boitier-code" / "uploads").resolve()
+            target = (uploads_dir / raw_name).resolve()
+            if not target.is_relative_to(uploads_dir) or not target.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND, "Pièce jointe introuvable")
+                return
+            data = target.read_bytes()
+            ctype = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         if path == "/preview" or path.startswith("/preview/"):
             rel = path[len("/preview") :].lstrip("/")
             self._serve_project_preview(rel)
@@ -281,6 +303,21 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 str(body.get("filename", "")),
                 str(body.get("data_url", "")),
             )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/upload":
+            res = bridge.add_file_upload(
+                str(body.get("filename", "")),
+                str(body.get("data_url", "")),
+            )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/upload/remove":
+            res = bridge.remove_pending_upload(str(body.get("id", "")))
             res["state"] = bridge.get_state()
             self._send_json(res)
             return

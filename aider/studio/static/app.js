@@ -717,6 +717,93 @@ function renderFileList() {
     rootFiles.map((item) => renderSingleFileRow(item, item.shortName)).join("");
 }
 
+function renderMessageAttachmentsHtml(attachments) {
+  if (!attachments || !attachments.length) return "";
+  const cards = attachments
+    .map((att) => {
+      const safeName = escapeHtml(att.display_name || att.safe_name || "Fichier");
+      const safeUrl = escapeHtml(att.url || "");
+      const safeExt = escapeHtml(att.ext || "FIC");
+      const dims = att.dimensions ? escapeHtml(att.dimensions) : "";
+      const sizeStr = att.size_kb ? `${att.size_kb} Ko` : "";
+      const subParts = [dims, sizeStr].filter(Boolean).join(" · ");
+
+      if (att.kind === "image" && safeUrl) {
+        return `
+          <a class="msg-att-image-card" href="${safeUrl}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${safeName} en taille réelle">
+            <img src="${safeUrl}" alt="${safeName}" loading="lazy" />
+            <div class="msg-att-caption">
+              <span class="msg-att-caption-name">${safeName}</span>
+              <span>${subParts || safeExt}</span>
+            </div>
+          </a>
+        `;
+      }
+      const docNote = att.has_text ? `Texte lu${sizeStr ? " · " + sizeStr : ""}` : sizeStr || safeExt;
+      return `
+        <a class="msg-att-doc-card" href="${safeUrl || "#"}" target="_blank" rel="noopener noreferrer" title="${safeName}">
+          <span class="att-chip-badge">${safeExt}</span>
+          <div class="att-chip-meta">
+            <span class="att-chip-name">${safeName}</span>
+            <span class="att-chip-sub">${docNote}</span>
+          </div>
+        </a>
+      `;
+    })
+    .join("");
+  return `<div class="msg-attachments">${cards}</div>`;
+}
+
+function renderPendingUploads() {
+  const bar = document.getElementById("attachmentsBar");
+  const attachBtn = document.getElementById("btnComposerAttach");
+  if (!bar) return;
+  const list = (appState && appState.pending_uploads) || [];
+  if (attachBtn) {
+    attachBtn.classList.toggle("has-files", list.length > 0);
+  }
+  if (!list.length) {
+    bar.innerHTML = "";
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = list
+    .map((att) => {
+      const safeId = escapeHtml(att.id || "").replace(/'/g, "\\'");
+      const safeName = escapeHtml(att.display_name || att.safe_name || "Fichier");
+      const safeUrl = escapeHtml(att.url || "");
+      const safeExt = escapeHtml(att.ext || "FIC");
+      const sub =
+        att.kind === "image"
+          ? [att.dimensions, `${att.size_kb || 1} Ko`].filter(Boolean).join(" · ")
+          : att.has_text
+            ? `Prêt à lire · ${att.size_kb || 1} Ko`
+            : `${att.size_kb || 1} Ko`;
+      const visual =
+        att.kind === "image" && safeUrl
+          ? `<img class="att-chip-thumb" src="${safeUrl}" alt="${safeName}" />`
+          : `<span class="att-chip-badge">${safeExt}</span>`;
+      return `
+        <div class="att-chip" title="${safeName}">
+          ${visual}
+          <div class="att-chip-meta">
+            <span class="att-chip-name">${safeName}</span>
+            <span class="att-chip-sub">${escapeHtml(sub)}</span>
+          </div>
+          <button
+            type="button"
+            class="att-chip-remove"
+            onclick="removePendingUpload('${safeId}')"
+            title="Retirer cette pièce jointe"
+            aria-label="Retirer ${safeName}"
+          >&times;</button>
+        </div>
+      `;
+    })
+    .join("");
+}
+
 function renderMessages() {
   if (!appState) return;
   const container = document.getElementById("messages");
@@ -727,6 +814,7 @@ function renderMessages() {
       const role = msg.role || "assistant";
       const author =
         role === "user" ? "Vous" : role === "info" ? "Système" : "BOITIER-CODE";
+      const attHtml = renderMessageAttachmentsHtml(msg.attachments);
 
       let extraHtml = "";
       if (msg.needs_setup === "api_key") {
@@ -766,7 +854,7 @@ function renderMessages() {
       return `
         <div class="msg ${escapeHtml(role)}">
           <span class="msg-author">${author}</span>
-          <div class="msg-bubble">${formatRichText(msg.content)}${extraHtml}</div>
+          <div class="msg-bubble">${attHtml}${formatRichText(msg.content)}${extraHtml}</div>
         </div>
       `;
     })
@@ -891,6 +979,7 @@ function updateUI(newState) {
   );
   renderTopBar();
   renderFileList();
+  renderPendingUploads();
   renderMessages();
   renderDiffPanel();
   renderHistoryPanel();
@@ -915,10 +1004,31 @@ async function previewFile(path) {
     container.innerHTML = `<p style="color:var(--danger);">${escapeHtml(res.error)}</p>`;
     return;
   }
+  const jsSafe = escapeHtml(res.path).replace(/'/g, "\\'");
+  if (res.is_image && res.image_url) {
+    const dims = res.dimensions ? `Dimensions : ${escapeHtml(res.dimensions)}` : "Image";
+    const kb = res.size_kb ? `Taille : ${res.size_kb} Ko` : "";
+    container.innerHTML = `
+      <div class="file-image-viewer">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong>${escapeHtml(res.path)}</strong>
+          <a class="btn-small" href="${escapeHtml(res.image_url)}" target="_blank" rel="noopener noreferrer">Ouvrir en grand</a>
+        </div>
+        <div class="file-image-stage">
+          <img src="${escapeHtml(res.image_url)}" alt="${escapeHtml(res.path)}" />
+        </div>
+        <div class="file-image-meta">
+          <span>${dims}</span>
+          <span>${kb}</span>
+        </div>
+      </div>
+    `;
+    return;
+  }
   container.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <strong>${escapeHtml(res.path)}</strong>
-      <button class="btn-small" onclick="onToggleFile('${escapeHtml(res.path).replace(/'/g, "\\'")}', true)">Sélectionner pour édition</button>
+      <button class="btn-small" onclick="onToggleFile('${jsSafe}', true)">Sélectionner pour édition</button>
     </div>
     <div class="file-preview-box">${escapeHtml(res.content)}</div>
   `;
@@ -956,8 +1066,12 @@ function handleComposerKey(e) {
 async function sendChat() {
   if (isSending) return;
   const input = document.getElementById("chatInput");
-  const text = (input.value || "").trim();
-  if (!text) return;
+  const rawText = (input.value || "").trim();
+  const pending = (appState && appState.pending_uploads) ? [...appState.pending_uploads] : [];
+  if (!rawText && !pending.length) return;
+
+  const displayPrompt =
+    rawText || "Analyse ce fichier joint et décris-moi simplement son contenu.";
 
   input.value = "";
   isSending = true;
@@ -966,13 +1080,21 @@ async function sendChat() {
   btn.disabled = true;
   btn.textContent = "Traitement...";
 
-  if (appState && appState.messages) {
-    appState.messages.push({ role: "user", content: text });
-    renderMessages();
+  if (appState) {
+    appState.pending_uploads = [];
+    renderPendingUploads();
+    if (appState.messages) {
+      const userMsg = { role: "user", content: displayPrompt };
+      if (pending.length) {
+        userMsg.attachments = pending;
+      }
+      appState.messages.push(userMsg);
+      renderMessages();
+    }
   }
 
   try {
-    const res = await apiPost("/api/chat", { message: text });
+    const res = await apiPost("/api/chat", { message: rawText });
     if (res.state) updateUI(res.state);
     if (previewInitialized) {
       updatePreviewFrame();
@@ -1043,29 +1165,132 @@ async function submitWebUrl() {
   }
 }
 
-/* Joindre une image */
-function triggerImageUpload() {
-  document.getElementById("hiddenImageInput").click();
+/* Joindre un fichier ou une image (bouton trombone, glisser-déposer et Ctrl+V) */
+function triggerFileUpload() {
+  const inp = document.getElementById("hiddenImageInput");
+  if (inp) inp.click();
 }
 
-function handleImageSelected(event) {
-  const file = event.target.files && event.target.files[0];
+function triggerImageUpload() {
+  triggerFileUpload();
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => resolve(ev.target.result);
+    reader.onerror = () => reject(new Error("Lecture du fichier impossible"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadSingleFile(file) {
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async function (ev) {
-    const res = await apiPost("/api/image", {
-      filename: file.name,
-      data_url: ev.target.result,
+  if (file.size > 10 * 1024 * 1024) {
+    showToast(`« ${file.name} » dépasse la limite de 10 Mo`);
+    return;
+  }
+  try {
+    const dataUrl = await readFileAsDataUrl(file);
+    const res = await apiPost("/api/upload", {
+      filename: file.name || "capture.png",
+      data_url: dataUrl,
     });
     if (res.state) updateUI(res.state);
     if (res.ok) {
-      showToast("Image jointe : " + file.name);
+      showToast(res.message || `Pièce jointe prête : ${file.name}`);
+      const inp = document.getElementById("chatInput");
+      if (inp) inp.focus();
     } else {
-      showToast(res.error || "Format d'image non pris en charge");
+      showToast(res.error || "Format de fichier non pris en charge");
     }
-    event.target.value = "";
-  };
-  reader.readAsDataURL(file);
+  } catch (err) {
+    showToast("Impossible d'importer ce fichier");
+  }
+}
+
+async function uploadFileList(fileList) {
+  if (!fileList || !fileList.length) return;
+  const arr = Array.from(fileList).slice(0, 6);
+  for (const file of arr) {
+    await uploadSingleFile(file);
+  }
+}
+
+async function handleFileSelected(event) {
+  const files = event.target.files;
+  if (files && files.length) {
+    await uploadFileList(files);
+  }
+  event.target.value = "";
+}
+
+function handleImageSelected(event) {
+  return handleFileSelected(event);
+}
+
+async function removePendingUpload(uploadId) {
+  const res = await apiPost("/api/upload/remove", { id: uploadId });
+  if (res.state) updateUI(res.state);
+}
+
+function setupDropAndPasteHandlers() {
+  const dropZone = document.getElementById("chatDropZone");
+  const overlay = document.getElementById("dropOverlay");
+  let dragDepth = 0;
+
+  if (dropZone && overlay) {
+    dropZone.addEventListener("dragenter", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      dragDepth += 1;
+      overlay.classList.remove("hidden");
+    });
+
+    dropZone.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    });
+
+    dropZone.addEventListener("dragleave", (e) => {
+      if (dragDepth > 0) dragDepth -= 1;
+      if (dragDepth === 0) overlay.classList.add("hidden");
+    });
+
+    dropZone.addEventListener("drop", async (e) => {
+      dragDepth = 0;
+      overlay.classList.add("hidden");
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      await uploadFileList(e.dataTransfer.files);
+    });
+  }
+
+  const chatInput = document.getElementById("chatInput");
+  if (chatInput) {
+    chatInput.addEventListener("paste", async (e) => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      const pastedFiles = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.kind === "file") {
+          const f = it.getAsFile();
+          if (f) {
+            const named =
+              f.name && f.name !== "image.png"
+                ? f
+                : new File([f], `capture_${Date.now()}.png`, { type: f.type || "image/png" });
+            pastedFiles.push(named);
+          }
+        }
+      }
+      if (pastedFiles.length) {
+        e.preventDefault();
+        await uploadFileList(pastedFiles);
+      }
+    });
+  }
 }
 
 /* Fenêtre des Réglages */
@@ -1591,6 +1816,7 @@ async function createNewGithubRepo() {
 (async function init() {
   try {
     applyPreviewDeviceClasses();
+    setupDropAndPasteHandlers();
     const initial = await apiGet("/api/state");
     updateUI(initial);
   } catch (err) {

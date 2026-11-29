@@ -510,11 +510,14 @@ class TestAiderStudio(unittest.TestCase):
         )
         self.assertIn("GUIDE_BOITIER-CODE.md", self.server.bridge.editable_files)
 
-        # En mode Discuter / Question, aucun fichier ne doit être coché automatiquement
+        # En mode Discuter / Question, aucun fichier ne devient modifiable (lecture seule)
         self.server.bridge.mode = "ask"
         self.server.bridge.editable_files.clear()
+        self.server.bridge.readonly_files.clear()
         self.server.bridge._auto_select_mentioned_files("Regarde GUIDE_BOITIER-CODE.md")
         self.assertEqual(len(self.server.bridge.editable_files), 0)
+        self.assertIn("GUIDE_BOITIER-CODE.md", self.server.bridge.readonly_files)
+        self.server.bridge.readonly_files.clear()
         self.server.bridge.mode = "code"
 
         # 3. Simulation d'un dossier décompressé depuis main.zip (sans .git au départ)
@@ -580,6 +583,133 @@ class TestAiderStudio(unittest.TestCase):
             pull_res = zip_bridge.pull_from_github()
             self.assertTrue(pull_res["ok"])
             self.assertEqual((unzipped / "studio.py").read_text(encoding="utf-8"), "# v2\n")
+
+    def test_universal_file_upload_thumbnails_and_auto_vision(self):
+        import base64
+        import io
+        import struct
+        import urllib.request
+        import zipfile
+        import zlib
+
+        work = Path(self.tmp_dir.name) / "upload_proj"
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "index.html").write_text("<h1>Test</h1>\n", encoding="utf-8")
+
+        up_srv = create_server(
+            host="127.0.0.1",
+            port=0,
+            root=str(work),
+            settings_path=work / "up-settings.json",
+        )
+        up_bridge = up_srv.bridge
+        up_port = up_srv.server_address[1]
+        import threading
+
+        th = threading.Thread(target=up_srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            base_url = f"http://127.0.0.1:{up_port}"
+
+            # 1. Création d'un vrai PNG 2x1 pixels en mémoire
+            def png_chunk(ctype: bytes, data: bytes) -> bytes:
+                crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+                return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+            ihdr = struct.pack(">IIBBBBB", 2, 1, 8, 2, 0, 0, 0)
+            idat = zlib.compress(b"\x00\xff\x00\x00\x00\x00\xff")
+            png_bytes = (
+                b"\x89PNG\r\n\x1a\n"
+                + png_chunk(b"IHDR", ihdr)
+                + png_chunk(b"IDAT", idat)
+                + png_chunk(b"IEND", b"")
+            )
+            png_b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+
+            req = urllib.request.Request(
+                f"{base_url}/api/upload",
+                data=json.dumps({"filename": "mon logo.png", "data_url": png_b64}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                up_json = json.loads(resp.read().decode("utf-8"))
+
+            self.assertTrue(up_json["ok"])
+            att = up_json["attachment"]
+            self.assertEqual(att["kind"], "image")
+            self.assertEqual(att["dimensions"], "2 × 1 px")
+            self.assertEqual(len(up_json["state"]["pending_uploads"]), 1)
+
+            # Vérifie que la miniature /uploads/<fichier> est bien servie par le serveur HTTP
+            with urllib.request.urlopen(f"{base_url}{att['url']}", timeout=5) as img_resp:
+                self.assertEqual(img_resp.status, 200)
+                self.assertEqual(img_resp.headers.get("Content-Type"), "image/png")
+                self.assertEqual(img_resp.read(), png_bytes)
+
+            # Vérifie l'aperçu visuel d'une image dans l'onglet Fichier
+            prev_img = up_bridge.read_file_preview(att["rel_path"])
+            self.assertTrue(prev_img["ok"])
+            self.assertTrue(prev_img["is_image"])
+            self.assertEqual(prev_img["dimensions"], "2 × 1 px")
+            self.assertTrue(prev_img["image_url"].startswith("/preview/"))
+
+            # Retrait d'une pièce jointe en attente avant envoi
+            rm_res = up_bridge.remove_pending_upload(att["id"])
+            self.assertTrue(rm_res["ok"])
+            self.assertEqual(len(up_bridge.pending_uploads), 0)
+
+            # 2. Lecture d'un vrai document Word (.docx) sans bibliothèque externe
+            docx_buf = io.BytesIO()
+            with zipfile.ZipFile(docx_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr(
+                    "word/document.xml",
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<w:document xmlns:w="'
+                    'http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    "<w:body><w:p><w:r><w:t>Cahier des charges BOITIER-CODE</w:t></w:r></w:p>"
+                    "<w:p><w:r><w:t>Page accueil moderne</w:t></w:r></w:p></w:body></w:document>",
+                )
+            docx_b64 = "data:application/octet-stream;base64," + base64.b64encode(
+                docx_buf.getvalue()
+            ).decode("ascii")
+            docx_res = up_bridge.add_file_upload("cahier.docx", docx_b64)
+            self.assertTrue(docx_res["ok"])
+            self.assertTrue(docx_res["attachment"]["has_text"])
+            sidecar_rel = docx_res["attachment"]["text_rel_path"]
+            self.assertIn(sidecar_rel, up_bridge.readonly_files)
+            sidecar_txt = (work / sidecar_rel).read_text(encoding="utf-8")
+            self.assertIn("Cahier des charges BOITIER-CODE", sidecar_txt)
+            self.assertIn("Page accueil moderne", sidecar_txt)
+
+            # 3. Yeux automatiques (Auto-Vision) selon le service configuré
+            import os
+            from unittest import mock
+
+            self.assertTrue(
+                up_bridge._is_vision_model("groq/meta-llama/llama-4-scout-17b-16e-instruct")
+            )
+            self.assertTrue(up_bridge._is_vision_model("mistral/pixtral-12b-2409"))
+            self.assertFalse(up_bridge._is_vision_model("groq/llama-3.3-70b-versatile"))
+
+            with mock.patch.dict(os.environ, {"GROQ_API_KEY": "gsk_test_key"}, clear=False):
+                up_bridge.settings["api_keys"] = {"groq": "gsk_test_key"}
+                up_bridge.model_name = "groq/llama-3.3-70b-versatile"
+                picked_groq = up_bridge._pick_vision_model_for_turn()
+                self.assertIsNotNone(picked_groq)
+                self.assertEqual(
+                    picked_groq["id"], "groq/meta-llama/llama-4-scout-17b-16e-instruct"
+                )
+
+            with mock.patch.dict(os.environ, {"MISTRAL_API_KEY": "mistral_test_key"}, clear=False):
+                up_bridge.settings["api_keys"] = {"mistral": "mistral_test_key"}
+                up_bridge.model_name = "mistral/devstral-small-latest"
+                picked_mistral = up_bridge._pick_vision_model_for_turn()
+                self.assertIsNotNone(picked_mistral)
+                self.assertEqual(picked_mistral["id"], "mistral/pixtral-12b-2409")
+        finally:
+            up_srv.shutdown()
+            up_srv.server_close()
 
 
 if __name__ == "__main__":

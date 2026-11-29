@@ -1014,6 +1014,7 @@ textarea {
 
 /* Zone centrale : Chat */
 .chat-area {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1982,3 +1983,280 @@ textarea {
     display: none;
   }
 }
+
+/* Pièces jointes, miniatures d'images et glisser-déposer */
+.hidden {
+  display: none !important;
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 30;
+  border-radius: 12px;
+  border: 2px dashed var(--accent);
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+:root[data-theme="light"] .drop-overlay,
+:root[data-theme="vscode-light"] .drop-overlay {
+  background: rgba(248, 250, 252, 0.88);
+}
+
+.drop-overlay-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 20px 28px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+
+.drop-overlay-icon {
+  width: 30px;
+  height: 30px;
+  color: var(--accent);
+}
+
+.drop-overlay-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-strong);
+}
+
+.drop-overlay-sub {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.attach-composer-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.attach-composer-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.attach-composer-btn.has-files {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.attachments-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 2px 2px;
+}
+
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 265px;
+  padding: 5px 8px 5px 6px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.att-chip-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background: repeating-conic-gradient(rgba(148, 163, 184, 0.16) 0% 25%, transparent 0% 50%)
+    50% / 10px 10px;
+  flex-shrink: 0;
+}
+
+.att-chip-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+
+.att-chip-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.att-chip-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.att-chip-sub {
+  font-size: 10.8px;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.att-chip-remove {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s;
+}
+
+.att-chip-remove:hover {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+}
+
+/* Miniatures et cartes de fichiers dans les bulles de discussion */
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.msg-att-image-card {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 260px;
+  padding: 6px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.14s, transform 0.14s;
+}
+
+.msg-att-image-card:hover {
+  border-color: var(--accent);
+}
+
+.msg-att-image-card img {
+  max-width: 246px;
+  max-height: 180px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+  background: repeating-conic-gradient(rgba(148, 163, 184, 0.16) 0% 25%, transparent 0% 50%)
+    50% / 12px 12px;
+}
+
+.msg-att-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.msg-att-caption-name {
+  font-weight: 500;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.msg-att-doc-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 290px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.14s;
+}
+
+.msg-att-doc-card:hover {
+  border-color: var(--accent);
+}
+
+/* Aperçu visuel d'une image dans l'onglet Fichier à droite */
+.file-image-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.file-image-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  min-height: 180px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: repeating-conic-gradient(rgba(148, 163, 184, 0.15) 0% 25%, transparent 0% 50%)
+    50% / 14px 14px;
+}
+
+.file-image-stage img {
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.file-image-meta {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
