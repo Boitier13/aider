@@ -689,6 +689,8 @@ function openSettingsModal() {
       (p.cloudflare_account_id && p.cloudflare_account_id.masked) || "";
     document.getElementById("keyOpenrouter").value = (p.openrouter && p.openrouter.masked) || "";
     document.getElementById("keyNvidia").value = (p.nvidia && p.nvidia.masked) || "";
+    document.getElementById("keyMistral").value = (p.mistral && p.mistral.masked) || "";
+    document.getElementById("keyCodestral").value = (p.codestral && p.codestral.masked) || "";
     document.getElementById("keyAnthropic").value = (p.anthropic && p.anthropic.masked) || "";
     document.getElementById("keyOpenai").value = (p.openai && p.openai.masked) || "";
     document.getElementById("keyDeepseek").value = (p.deepseek && p.deepseek.masked) || "";
@@ -729,6 +731,8 @@ async function saveSettings() {
       cloudflare_account_id: document.getElementById("keyCloudflareAccountId").value.trim(),
       openrouter: document.getElementById("keyOpenrouter").value.trim(),
       nvidia: document.getElementById("keyNvidia").value.trim(),
+      mistral: document.getElementById("keyMistral").value.trim(),
+      codestral: document.getElementById("keyCodestral").value.trim(),
       anthropic: document.getElementById("keyAnthropic").value.trim(),
       openai: document.getElementById("keyOpenai").value.trim(),
       deepseek: document.getElementById("keyDeepseek").value.trim(),
