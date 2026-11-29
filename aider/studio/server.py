@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -395,6 +396,46 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             )
             res["state"] = bridge.get_state()
             self._send_json(res)
+            return
+
+        if path == "/api/restart":
+            srv = self.server
+            bound_host, bound_port = srv.server_address[0], srv.server_address[1]
+            root_arg = str(bridge.root)
+            self._send_json({"ok": True, "restarting": True})
+
+            def _respawn_server() -> None:
+                time.sleep(0.25)
+                try:
+                    srv.shutdown()
+                    srv.server_close()
+                except Exception:
+                    pass
+                studio_entry = Path(__file__).resolve().parents[2] / "studio.py"
+                cmd = [
+                    sys.executable,
+                    str(studio_entry),
+                    "--host",
+                    str(bound_host),
+                    "--port",
+                    str(bound_port),
+                    "--no-browser",
+                    "--root",
+                    root_arg,
+                ]
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+                try:
+                    subprocess.Popen(
+                        cmd,
+                        cwd=str(studio_entry.parent),
+                        creationflags=flags,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                finally:
+                    os._exit(0)
+
+            threading.Thread(target=_respawn_server, daemon=True).start()
             return
 
         self._send_json(

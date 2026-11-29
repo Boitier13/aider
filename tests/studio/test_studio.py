@@ -711,6 +711,65 @@ class TestAiderStudio(unittest.TestCase):
             up_srv.shutdown()
             up_srv.server_close()
 
+    def test_pure_python_pagerank_numpy_guard_and_vision_fallbacks(self):
+        import os
+        import sys
+        from unittest import mock
+
+        from aider.studio.bridge import _pure_python_pagerank
+
+        # 1. Vérifie le blocage préventif de NumPy/SciPy (évite 'cannot load module more than once')
+        self.assertIn("numpy", sys.modules)
+        self.assertIsNone(sys.modules["numpy"])
+        with self.assertRaises(ImportError):
+            __import__("numpy")
+
+        # 2. Vérifie le calcul PageRank 100 % Python pur sur un multi-graphe orienté
+        class FakeMultiGraph:
+            def __init__(self):
+                self.nodes = ["index.html", "style.css", "app.js"]
+                self._edges = [
+                    ("index.html", "app.js", {"weight": 3.0}),
+                    ("index.html", "app.js", {"weight": 2.0}),
+                    ("app.js", "style.css", {"weight": 1.0}),
+                ]
+
+            def out_edges(self, u, data=False):
+                return [(s, d, dt) for (s, d, dt) in self._edges if s == u]
+
+        scores = _pure_python_pagerank(
+            FakeMultiGraph(),
+            personalization={"index.html": 50.0, "style.css": 25.0, "app.js": 25.0},
+        )
+        self.assertAlmostEqual(sum(scores.values()), 1.0, places=5)
+        self.assertGreater(scores["style.css"], scores["index.html"])
+
+        # 3. Vérifie le relais automatique filtré sur les modèles Vision
+        with mock.patch.dict(
+            os.environ,
+            {
+                "MODELSCOPE_API_KEY": "ms_test",
+                "GROQ_API_KEY": "gsk_test",
+                "MISTRAL_API_KEY": "mis_test",
+            },
+            clear=False,
+        ):
+            vision_fb = self.server.bridge._get_fallback_models(
+                "modelscope/Qwen/Qwen2.5-VL-72B-Instruct",
+                require_vision=True,
+            )
+            fb_ids = [m["id"] for m in vision_fb]
+            self.assertIn("groq/meta-llama/llama-4-scout-17b-16e-instruct", fb_ids)
+            self.assertIn("mistral/pixtral-12b-2409", fb_ids)
+            self.assertNotIn("groq/llama-3.3-70b-versatile", fb_ids)
+
+        # 4. Vérifie la protection anti-remplissage automatique Edge sur #fileSearch
+        with urllib.request.urlopen(self.base_url + "/", timeout=5) as resp:
+            html_txt = resp.read().decode("utf-8")
+        self.assertIn('id="fileSearch"', html_txt)
+        self.assertIn('name="boitier_explorer_filter"', html_txt)
+        self.assertIn('autocomplete="new-password"', html_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1639,6 +1639,23 @@ async function pushToGithub() {
   }
 }
 
+async function restartBackendEngine() {
+  try {
+    await apiPost("/api/restart", {});
+  } catch (e) {}
+  for (let i = 0; i < 16; i++) {
+    await new Promise((r) => setTimeout(r, 600));
+    try {
+      const check = await apiGet("/api/state");
+      if (check && check.project_name) {
+        window.location.reload();
+        return;
+      }
+    } catch (e) {}
+  }
+  window.location.reload();
+}
+
 async function pullFromGithub() {
   const btn = document.getElementById("ghPullBtn");
   btn.disabled = true;
@@ -1647,6 +1664,11 @@ async function pullFromGithub() {
     const res = await apiPost("/api/github/pull", {});
     if (res.state) updateUI(res.state);
     if (res.ok && previewInitialized) updatePreviewFrame();
+    if (res.ok && res.restart_recommended) {
+      showToast("Mise à jour reçue — relance automatique de BOITIER-CODE...");
+      await restartBackendEngine();
+      return;
+    }
     showToast(res.ok ? res.message || "Projet mis à jour depuis GitHub" : res.error);
   } finally {
     btn.disabled = false;
@@ -1815,6 +1837,15 @@ async function createNewGithubRepo() {
 /* Chargement initial */
 (async function init() {
   try {
+    const searchInp = document.getElementById("fileSearch");
+    if (searchInp) {
+      searchInp.value = "";
+      setTimeout(() => {
+        if (searchInp.hasAttribute("readonly")) {
+          searchInp.value = "";
+        }
+      }, 350);
+    }
     applyPreviewDeviceClasses();
     setupDropAndPasteHandlers();
     const initial = await apiGet("/api/state");

@@ -1,17 +1,20 @@
 import base64
 import html.parser
+import io as py_io
 import json
+import mimetypes
 import os
 import py_compile
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .file_reader import (
     IMAGE_EXTENSIONS,
@@ -32,6 +35,130 @@ from .github_sync import (
 )
 
 WIN_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def _pure_python_pagerank(
+    G,
+    alpha: float = 0.85,
+    personalization=None,
+    max_iter: int = 100,
+    tol: float = 1.0e-6,
+    nstart=None,
+    weight: str = "weight",
+    dangling=None,
+):
+    """Calcul PageRank 100 % Python pur, sans NumPy ni SciPy (idéal PC Windows 10 léger)."""
+    nodes = list(G.nodes)
+    n = len(nodes)
+    if n == 0:
+        return {}
+    adj: Dict = {u: {} for u in nodes}
+    for u in nodes:
+        edges = (
+            G.out_edges(u, data=True)
+            if hasattr(G, "out_edges")
+            else G.edges(u, data=True)
+        )
+        row = adj[u]
+        for _, v, data in edges:
+            w = float(data.get(weight, 1.0)) if isinstance(data, dict) else 1.0
+            if w > 0.0:
+                row[v] = row.get(v, 0.0) + w
+    out_sum = {u: sum(adj[u].values()) for u in nodes}
+    if personalization is None:
+        p = {u: 1.0 / n for u in nodes}
+    else:
+        s = float(sum(personalization.values()))
+        if s == 0.0:
+            raise ZeroDivisionError
+        p = {u: float(personalization.get(u, 0.0)) / s for u in nodes}
+    if dangling is None:
+        dw = p
+    else:
+        ds = float(sum(dangling.values()))
+        dw = p if ds == 0.0 else {u: float(dangling.get(u, 0.0)) / ds for u in nodes}
+    dangling_nodes = [u for u in nodes if out_sum[u] == 0.0]
+    if nstart is None:
+        x = {u: 1.0 / n for u in nodes}
+    else:
+        ns = float(sum(nstart.values()))
+        x = (
+            {u: 1.0 / n for u in nodes}
+            if ns == 0.0
+            else {u: float(nstart.get(u, 0.0)) / ns for u in nodes}
+        )
+    for _ in range(max_iter):
+        xlast = x
+        danglesum = alpha * sum(xlast[u] for u in dangling_nodes)
+        x = {u: danglesum * dw[u] + (1.0 - alpha) * p[u] for u in nodes}
+        for u in nodes:
+            tot = out_sum[u]
+            if tot > 0.0:
+                scale = alpha * xlast[u] / tot
+                for v, w in adj[u].items():
+                    x[v] += scale * w
+        if sum(abs(x[u] - xlast[u]) for u in nodes) < n * tol:
+            break
+    return x
+
+
+def _install_lightweight_runtime_guards() -> None:
+    """Évite le plantage NumPy 2.4+ ('cannot load module more than once per process')."""
+    for heavy_mod in ("numpy", "scipy"):
+        if sys.modules.get(heavy_mod) is None:
+            sys.modules[heavy_mod] = None  # type: ignore[assignment]
+    try:
+        import networkx as nx
+
+        nx.pagerank = _pure_python_pagerank
+        try:
+            import networkx.algorithms.link_analysis.pagerank_alg as pr_mod
+
+            pr_mod.pagerank = _pure_python_pagerank
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+_install_lightweight_runtime_guards()
+
+
+def _encode_image_for_vision(fname: str) -> Optional[Tuple[str, str]]:
+    """Prépare une image allégée en mémoire pour les API Vision (sans toucher au fichier disque)."""
+    path = Path(fname)
+    if not path.is_file():
+        return None
+    mime_type, _ = mimetypes.guess_type(str(path))
+    if not mime_type:
+        return None
+    raw = path.read_bytes()
+    if mime_type.startswith("image/") and mime_type != "image/svg+xml":
+        try:
+            from PIL import Image
+
+            with Image.open(py_io.BytesIO(raw)) as img:
+                w, h = img.size
+                needs_resize = max(w, h) > 1024 or len(raw) > 700_000
+                if needs_resize:
+                    img.thumbnail((1024, 1024))
+                    buf = py_io.BytesIO()
+                    has_alpha = img.mode in ("RGBA", "LA") or (
+                        img.mode == "P" and "transparency" in img.info
+                    )
+                    if has_alpha:
+                        img.save(buf, format="PNG", optimize=True)
+                        mime_type = "image/png"
+                    else:
+                        img.convert("RGB").save(buf, format="JPEG", quality=84)
+                        mime_type = "image/jpeg"
+                    compressed = buf.getvalue()
+                    if len(compressed) < len(raw):
+                        raw = compressed
+        except Exception:
+            pass
+    b64 = base64.b64encode(raw).decode("utf-8")
+    return mime_type, f"data:{mime_type};base64,{b64}"
 
 PROVIDER_ENV_MAP = {
     "groq": "GROQ_API_KEY",
@@ -630,11 +757,15 @@ class AiderStudioBridge:
             return False
         return True
 
-    def _get_fallback_models(self, exclude_model: str = "") -> List[Dict]:
+    def _get_fallback_models(
+        self, exclude_model: str = "", require_vision: bool = False
+    ) -> List[Dict]:
         cur_prov = self._provider_for_model(exclude_model) if exclude_model else None
         seen_providers = {cur_prov} if cur_prov else set()
         candidates: List[Dict] = []
         for item in DEFAULT_MODELS:
+            if require_vision and not item.get("vision"):
+                continue
             prov = item["provider"]
             if prov in seen_providers or item["id"] == exclude_model:
                 continue
@@ -1360,8 +1491,13 @@ class AiderStudioBridge:
             except Exception:
                 repo = None
 
+        _install_lightweight_runtime_guards()
         fnames = [str(self.root / f) for f in sorted(self.editable_files)]
         ro_fnames = [str(self.root / f) for f in sorted(self.readonly_files)]
+        large_unselected = (
+            not self.editable_files and len(self.list_project_files(limit=160)) > 120
+        )
+        chosen_map_tokens = 0 if large_unselected else 512
 
         coder = Coder.create(
             main_model=main_model,
@@ -1370,6 +1506,7 @@ class AiderStudioBridge:
             repo=repo,
             fnames=fnames,
             read_only_fnames=ro_fnames,
+            map_tokens=chosen_map_tokens,
             auto_commits=True,
             stream=False,
             suggest_shell_commands=False,
@@ -1377,6 +1514,57 @@ class AiderStudioBridge:
             detect_urls=False,
             auto_accept_architect=True,
         )
+
+        orig_get_repo_map = coder.get_repo_map
+
+        def _safe_get_repo_map(*args, **kwargs):
+            try:
+                return orig_get_repo_map(*args, **kwargs)
+            except Exception:
+                return None
+
+        coder.get_repo_map = _safe_get_repo_map
+
+        is_native_openai = self.model_name.startswith(("gpt-", "o1", "o3", "openai/"))
+        use_detail_high = is_native_openai and not is_modelscope
+
+        def _studio_get_images_message(target_fnames):
+            info = coder.main_model.info or {}
+            supports_images = bool(info.get("supports_vision"))
+            supports_pdfs = bool(info.get("supports_pdf_input") or info.get("max_pdf_size_mb"))
+            if not (supports_images or supports_pdfs):
+                return None
+            image_messages = []
+            for fname in target_fnames:
+                ext = Path(fname).suffix.lower()
+                if ext not in IMAGE_EXTENSIONS and ext != ".pdf":
+                    continue
+                encoded_pair = _encode_image_for_vision(fname)
+                if not encoded_pair:
+                    continue
+                mime_type, data_url = encoded_pair
+                rel_fname = coder.get_rel_fname(fname)
+                if mime_type.startswith("image/") and supports_images:
+                    img_obj = (
+                        {"url": data_url, "detail": "high"}
+                        if use_detail_high
+                        else {"url": data_url}
+                    )
+                    image_messages += [
+                        {"type": "text", "text": f"Image file: {rel_fname}"},
+                        {"type": "image_url", "image_url": img_obj},
+                    ]
+                elif mime_type == "application/pdf" and supports_pdfs:
+                    image_messages += [
+                        {"type": "text", "text": f"PDF file: {rel_fname}"},
+                        {"type": "image_url", "image_url": data_url},
+                    ]
+            if not image_messages:
+                return None
+            return {"role": "user", "content": image_messages}
+
+        coder.get_images_message = _studio_get_images_message
+
         if self._saved_done_messages:
             coder.done_messages = list(self._saved_done_messages)
         self._coder = coder
@@ -1644,12 +1832,10 @@ class AiderStudioBridge:
                     )
 
                 fallbacks = (
-                    self._get_fallback_models(self.model_name) if self.auto_fallback else []
+                    self._get_fallback_models(self.model_name, require_vision=has_images)
+                    if self.auto_fallback
+                    else []
                 )
-                if has_images and fallbacks:
-                    vision_fb = [m for m in fallbacks if m.get("vision")]
-                    if vision_fb:
-                        fallbacks = vision_fb
 
                 orig_timeout = getattr(base_coder, "RETRY_TIMEOUT", 60)
                 if fallbacks:
@@ -1660,6 +1846,7 @@ class AiderStudioBridge:
                     chosen_fmt = None
 
                 switched_permanently = False
+                last_run_exc: Optional[Exception] = None
                 try:
                     coder = self._ensure_coder(chosen_fmt)
                     self._sync_files_to_coder()
@@ -1671,14 +1858,22 @@ class AiderStudioBridge:
                     prev_commit = getattr(coder, "last_aider_commit_hash", None)
                     prev_cost = float(getattr(coder, "total_cost", 0.0) or 0.0)
 
-                    reply_text = coder.run(with_message=full_prompt) or ""
-                    had_err = bool(self._coder_io and self._coder_io.captured_errors)
+                    try:
+                        reply_text = coder.run(with_message=full_prompt) or ""
+                    except Exception as run_exc:
+                        reply_text = ""
+                        last_run_exc = run_exc
+
+                    had_err = bool(
+                        last_run_exc is not None
+                        or (self._coder_io and self._coder_io.captured_errors)
+                    )
 
                     fallback_note = ""
                     if not reply_text.strip() and had_err and fallbacks:
                         for candidate in fallbacks:
                             self.model_name = candidate["id"]
-                            if vision_override is None:
+                            if vision_override is None and not has_images:
                                 self.settings["model"] = self.model_name
                                 self._save_settings()
                                 switched_permanently = True
@@ -1690,18 +1885,26 @@ class AiderStudioBridge:
                                 self._coder_io.captured_notices.clear()
                                 self._coder_io.captured_errors.clear()
                             prev_cost = float(getattr(coder, "total_cost", 0.0) or 0.0)
-                            reply_text = coder.run(with_message=full_prompt) or ""
+                            try:
+                                reply_text = coder.run(with_message=full_prompt) or ""
+                                last_run_exc = None
+                            except Exception as fb_exc:
+                                reply_text = ""
+                                last_run_exc = fb_exc
+                                continue
                             if reply_text.strip() or not (
                                 self._coder_io and self._coder_io.captured_errors
                             ):
                                 fallback_note = (
                                     f"*Relais automatique activé vers **{candidate['label']}** "
-                                    "(le service précédent était momentanément saturé).*\n\n"
+                                    "(le service précédent était momentanément indisponible).*\n\n"
                                 )
                                 break
+                    if not reply_text.strip() and last_run_exc is not None:
+                        raise last_run_exc
                 finally:
                     base_coder.RETRY_TIMEOUT = orig_timeout
-                    if vision_override is not None and not switched_permanently:
+                    if (vision_override is not None or has_images) and not switched_permanently:
                         self.model_name = original_model_name
 
                 if not reply_text.strip() and self._coder_io and self._coder_io.captured_notices:
@@ -1984,6 +2187,8 @@ class AiderStudioBridge:
 
         with self.lock:
             token = self._get_github_token()
+            _, before_sha, _ = run_git_command(["rev-parse", "HEAD"], cwd=self.root, timeout=5)
+            before_sha = before_sha.strip()
             if not self._has_git_head():
                 refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
                 ok_f, _, err_f = run_git_command(
@@ -2012,6 +2217,14 @@ class AiderStudioBridge:
                 if not ok:
                     return {"ok": False, "error": friendly_git_error(err)}
 
+            _, after_sha, _ = run_git_command(["rev-parse", "HEAD"], cwd=self.root, timeout=5)
+            after_sha = after_sha.strip()
+            app_updated = (
+                bool(after_sha)
+                and after_sha != before_sha
+                and _is_boitier_code_folder(self.root)
+            )
+
             self._coder = None
             slug = (
                 gh_state["remote"].get("display_slug")
@@ -2020,7 +2233,11 @@ class AiderStudioBridge:
             )
             msg = f"Projet mis à jour depuis GitHub ({slug})."
             self.messages.append({"role": "info", "content": msg})
-            return {"ok": True, "message": msg}
+            return {
+                "ok": True,
+                "message": msg,
+                "restart_recommended": app_updated,
+            }
 
     def create_blank_project(self, project_name: str, dest_parent: str = "") -> Dict:
         clean_name = re.sub(r"[^A-Za-z0-9_.-]", "-", (project_name or "").strip()).strip("-")
