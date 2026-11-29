@@ -40,7 +40,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
 
@@ -299,15 +299,13 @@
               </span>
               <span>Importer page web</span>
             </button>
-            <button class="action-card" onclick="triggerImageUpload()">
+            <button class="action-card" onclick="triggerFileUpload()">
               <span class="action-icon-box icon-violet">
                 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                  <polyline points="21 15 16 10 5 21"></polyline>
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
                 </svg>
               </span>
-              <span>Joindre une image</span>
+              <span>Joindre fichier / image</span>
             </button>
             <button class="action-card" onclick="runProjectCheck()">
               <span class="action-icon-box icon-emerald">
@@ -331,20 +329,33 @@
           <input
             type="file"
             id="hiddenImageInput"
-            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            accept="image/*,.svg,.ico,.pdf,.docx,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.css,.js,.ts,.py,.sql,.log"
             style="display:none"
-            onchange="handleImageSelected(event)"
+            onchange="handleFileSelected(event)"
           />
         </div>
 
         <div class="helper-box">
           <strong>Fonctionnement simplifié</strong>
-          <span class="helper-italic">Cochez les fichiers à prendre en compte dans l'explorateur ci-dessus, puis décrivez votre objectif en français dans la conversation.</span>
+          <span class="helper-italic">Cochez les fichiers à prendre en compte dans l'explorateur ci-dessus, ou cliquez sur le trombone pour joindre une image ou un document de votre ordinateur.</span>
         </div>
       </aside>
 
       <!-- Zone centrale : Discussion -->
-      <section class="chat-area">
+      <section class="chat-area" id="chatDropZone">
+        <div class="drop-overlay hidden" id="dropOverlay">
+          <div class="drop-overlay-card">
+            <svg class="drop-overlay-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <div class="drop-overlay-title">Déposez vos fichiers ou images ici</div>
+            <div class="drop-overlay-sub">Images (PNG, JPG, WEBP, SVG), PDF, Word (.docx), TXT, CSV, HTML...</div>
+          </div>
+        </div>
+
         <div class="mode-banner mode-code" id="modeBanner">
           <span><span class="mode-banner-title">Mode Construire / Modifier :</span> <span class="mode-banner-desc">BOITIER-CODE réfléchit à votre demande, crée ou modifie les fichiers sélectionnés et sauvegarde chaque étape.</span></span>
         </div>
@@ -363,11 +374,24 @@
               Vérifier les erreurs potentielles
             </button>
           </div>
+          <div id="attachmentsBar" class="attachments-bar hidden" aria-live="polite"></div>
           <div class="composer">
+            <button
+              type="button"
+              class="attach-composer-btn"
+              id="btnComposerAttach"
+              onclick="triggerFileUpload()"
+              title="Joindre une image, un logo, un PDF, un document Word ou un fichier texte (ou glisser-déposer / Ctrl+V)"
+              aria-label="Joindre un fichier ou une image"
+            >
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+              </svg>
+            </button>
             <textarea
               id="chatInput"
               rows="1"
-              placeholder="Décrivez en français ce que vous souhaitez créer ou modifier..."
+              placeholder="Décrivez en français ce que vous souhaitez créer, ou joignez une image / un document..."
               onkeydown="handleComposerKey(event)"
             ></textarea>
             <button class="send-btn" id="sendBtn" onclick="sendChat()">Envoyer</button>
@@ -969,6 +993,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

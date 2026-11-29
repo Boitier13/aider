@@ -7,10 +7,19 @@ import re
 import shutil
 import subprocess
 import threading
+import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from .file_reader import (
+    IMAGE_EXTENSIONS,
+    PREVIEW_IMAGE_EXTENSIONS,
+    SUPPORTED_UPLOAD_EXTENSIONS,
+    classify_and_read_upload,
+    inspect_image_dimensions,
+)
 from .github_sync import (
     create_user_github_repo,
     ensure_git_identity,
@@ -64,6 +73,13 @@ DEFAULT_MODELS = [
         "group": "1. Groq",
     },
     {
+        "id": "groq/meta-llama/llama-4-scout-17b-16e-instruct",
+        "label": "Groq — Llama 4 Scout Vision (Gratuit / Images + Code)",
+        "provider": "groq",
+        "group": "1. Groq",
+        "vision": True,
+    },
+    {
         "id": "groq/deepseek-r1-distill-llama-70b",
         "label": "Groq — DeepSeek R1 70B",
         "provider": "groq",
@@ -72,15 +88,17 @@ DEFAULT_MODELS = [
     # 2. Google Gemini
     {
         "id": "gemini/gemini-2.5-flash",
-        "label": "Google Gemini — 2.5 Flash (Gratuit / Rapide)",
+        "label": "Google Gemini — 2.5 Flash (Gratuit / Images + Rapide)",
         "provider": "gemini",
         "group": "2. Google Gemini",
+        "vision": True,
     },
     {
         "id": "gemini/gemini-2.5-pro",
-        "label": "Google Gemini — 2.5 Pro",
+        "label": "Google Gemini — 2.5 Pro (Images + Raisonnement)",
         "provider": "gemini",
         "group": "2. Google Gemini",
+        "vision": True,
     },
     # 3. ModelScope
     {
@@ -88,6 +106,13 @@ DEFAULT_MODELS = [
         "label": "ModelScope — Qwen 2.5 Coder 32B",
         "provider": "modelscope",
         "group": "3. ModelScope",
+    },
+    {
+        "id": "modelscope/Qwen/Qwen2.5-VL-72B-Instruct",
+        "label": "ModelScope — Qwen 2.5 VL 72B Vision (Images)",
+        "provider": "modelscope",
+        "group": "3. ModelScope",
+        "vision": True,
     },
     {
         "id": "modelscope/deepseek-ai/DeepSeek-R1",
@@ -122,6 +147,13 @@ DEFAULT_MODELS = [
         "group": "5. OpenRouter",
     },
     {
+        "id": "openrouter/google/gemini-2.0-flash-exp:free",
+        "label": "OpenRouter — Gemini 2.0 Flash Vision (Gratuit / Images)",
+        "provider": "openrouter",
+        "group": "5. OpenRouter",
+        "vision": True,
+    },
+    {
         "id": "openrouter/qwen/qwen-2.5-coder-32b-instruct",
         "label": "OpenRouter — Qwen 2.5 Coder 32B",
         "provider": "openrouter",
@@ -133,6 +165,13 @@ DEFAULT_MODELS = [
         "label": "NVIDIA AI — Qwen 2.5 Coder 32B",
         "provider": "nvidia",
         "group": "6. NVIDIA AI",
+    },
+    {
+        "id": "nvidia_nim/meta/llama-3.2-90b-vision-instruct",
+        "label": "NVIDIA AI — Llama 3.2 90B Vision (Images)",
+        "provider": "nvidia",
+        "group": "6. NVIDIA AI",
+        "vision": True,
     },
     {
         "id": "nvidia_nim/deepseek-ai/deepseek-r1",
@@ -152,6 +191,13 @@ DEFAULT_MODELS = [
         "label": "Mistral Studio — Devstral (Gratuit Experiment)",
         "provider": "mistral",
         "group": "7. Mistral AI (Experiment, Codestral & Devstral)",
+    },
+    {
+        "id": "mistral/pixtral-12b-2409",
+        "label": "Mistral Studio — Pixtral 12B Vision (Gratuit / Images)",
+        "provider": "mistral",
+        "group": "7. Mistral AI (Experiment, Codestral & Devstral)",
+        "vision": True,
     },
     {
         "id": "mistral/codestral-latest",
@@ -180,15 +226,17 @@ DEFAULT_MODELS = [
     # Autres services compatibles
     {
         "id": "sonnet",
-        "label": "Claude Sonnet",
+        "label": "Claude Sonnet (Images + Code)",
         "provider": "anthropic",
         "group": "Autres (Claude, ChatGPT, DeepSeek)",
+        "vision": True,
     },
     {
         "id": "gpt-4o",
-        "label": "ChatGPT (GPT-4o)",
+        "label": "ChatGPT (GPT-4o / Images)",
         "provider": "openai",
         "group": "Autres (Claude, ChatGPT, DeepSeek)",
+        "vision": True,
     },
     {
         "id": "deepseek/deepseek-chat",
@@ -372,6 +420,8 @@ class AiderStudioBridge:
         self.readonly_files: set[str] = set()
         self.session_commits: set[str] = set()
         self.web_snippets: List[Dict[str, str]] = []
+        self.pending_uploads: List[Dict] = []
+        self.session_uploads: List[Dict] = []
         self.total_cost: float = 0.0
         self.last_message_cost: float = 0.0
 
@@ -418,24 +468,25 @@ class AiderStudioBridge:
         return ok
 
     def _hydrate_install_repo_from_origin(self, target_root: Path) -> None:
-        token = self._get_github_token()
-        ok_f, _, _ = run_git_command(
-            ["fetch", "--depth=20", "origin", "main"],
-            cwd=target_root,
-            github_token=token,
-            timeout=25,
-        )
-        if not ok_f:
-            return
         with self.lock:
+            if self._has_git_head(target_root):
+                return
+            token = self._get_github_token()
+            ok_f, _, _ = run_git_command(
+                ["fetch", "origin", "+refs/heads/main:refs/remotes/origin/main"],
+                cwd=target_root,
+                github_token=token,
+                timeout=25,
+            )
+            if not ok_f:
+                return
             if not self._has_git_head(target_root):
-                run_git_command(["reset", "--mixed", "origin/main"], cwd=target_root, timeout=10)
+                run_git_command(["reset", "--hard", "origin/main"], cwd=target_root, timeout=10)
                 run_git_command(
                     ["branch", "--set-upstream-to=origin/main", "main"],
                     cwd=target_root,
                     timeout=5,
                 )
-                run_git_command(["checkout", "--", "."], cwd=target_root, timeout=10)
 
     def _ensure_app_install_git_link(
         self,
@@ -569,7 +620,8 @@ class AiderStudioBridge:
         env_var = PROVIDER_ENV_MAP.get(provider)
         if not env_var:
             return True
-        return bool(os.environ.get(env_var))
+        stored = (self.settings.get("api_keys") or {}).get(provider, "")
+        return bool(os.environ.get(env_var) or str(stored).strip())
 
     def _is_provider_ready(self, provider: Optional[str]) -> bool:
         if not self._has_key_for_provider(provider):
@@ -774,7 +826,22 @@ class AiderStudioBridge:
         if not safe or not safe.is_file():
             return {"ok": False, "error": "Fichier introuvable ou protégé."}
         try:
+            norm_rel = safe.relative_to(self.root).as_posix()
+            ext = safe.suffix.lower()
             size = safe.stat().st_size
+            if ext in PREVIEW_IMAGE_EXTENSIONS:
+                raw = safe.read_bytes() if size <= 8_000_000 else b""
+                dims = inspect_image_dimensions(raw, ext) if raw else ""
+                return {
+                    "ok": True,
+                    "path": norm_rel,
+                    "is_image": True,
+                    "image_url": f"/preview/{urllib.parse.quote(norm_rel)}",
+                    "dimensions": dims or ("Vectoriel SVG" if ext == ".svg" else ""),
+                    "size_kb": max(1, round(size / 1024)),
+                    "content": "",
+                    "truncated": False,
+                }
             if size > 250_000:
                 text = safe.read_text(encoding="utf-8", errors="replace")[:250_000]
                 truncated = True
@@ -783,7 +850,8 @@ class AiderStudioBridge:
                 truncated = False
             return {
                 "ok": True,
-                "path": rel_path,
+                "path": norm_rel,
+                "is_image": False,
                 "content": text,
                 "truncated": truncated,
             }
@@ -895,6 +963,15 @@ class AiderStudioBridge:
             self._coder.cur_messages = []
         self._saved_done_messages = []
         self.web_snippets = []
+        for att in self.pending_uploads + self.session_uploads:
+            for rkey in ("rel_path", "text_rel_path"):
+                rpath = att.get(rkey)
+                if rpath:
+                    self.readonly_files.discard(rpath)
+        self.pending_uploads = []
+        self.session_uploads = []
+        if self._coder is not None:
+            self._sync_files_to_coder()
         self.messages = [
             {
                 "role": "assistant",
@@ -942,35 +1019,105 @@ class AiderStudioBridge:
         self.messages.append({"role": "info", "content": info_msg})
         return {"ok": True, "message": info_msg}
 
-    def add_image_upload(self, filename: str, data_url: str) -> Dict:
+    def add_file_upload(self, filename: str, data_url: str) -> Dict:
+        """Importe une image ou un document (.png, .jpg, .svg, .pdf, .docx, .txt, .csv...)."""
         if not filename or not data_url or "," not in data_url:
-            return {"ok": False, "error": "Image invalide."}
+            return {"ok": False, "error": "Fichier invalide ou illisible."}
 
-        safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(filename).name)
-        ext = Path(safe_name).suffix.lower()
-        if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
-            return {"ok": False, "error": "Formats acceptés : PNG, JPG, WEBP ou GIF."}
+        orig_name = Path(filename).name.strip() or "fichier"
+        ext = Path(orig_name).suffix.lower()
+        if ext not in SUPPORTED_UPLOAD_EXTENSIONS:
+            return {
+                "ok": False,
+                "error": (
+                    "Format non pris en charge. Formats acceptés : images (PNG, JPG, WEBP, "
+                    "GIF, SVG, ICO), documents (PDF, Word DOCX, TXT, MD, CSV, JSON, HTML...)."
+                ),
+            }
 
         try:
             encoded = data_url.split(",", 1)[1]
             binary = base64.b64decode(encoded)
-            if len(binary) > 8 * 1024 * 1024:
-                return {"ok": False, "error": "L'image dépasse la limite de 8 Mo."}
+            if len(binary) > 10 * 1024 * 1024:
+                return {"ok": False, "error": "Le fichier dépasse la limite de 10 Mo."}
 
+            stem = re.sub(r"[^A-Za-z0-9._-]", "_", Path(orig_name).stem).strip("._") or "piece"
+            safe_name = f"{stem[:60]}{ext}"
             upload_dir = self.root / ".boitier-code" / "uploads"
             upload_dir.mkdir(parents=True, exist_ok=True)
             dest = upload_dir / safe_name
+            if dest.exists() and dest.read_bytes() != binary:
+                short_id = uuid.uuid4().hex[:6]
+                safe_name = f"{stem[:52]}_{short_id}{ext}"
+                dest = upload_dir / safe_name
             dest.write_bytes(binary)
+
             rel = dest.relative_to(self.root).as_posix()
-            self.readonly_files.add(rel)
+            parsed = classify_and_read_upload(orig_name, binary)
+            extracted = (parsed.get("extracted_text") or "").strip()
+            text_rel = ""
+
+            if parsed["kind"] == "image" and ext in IMAGE_EXTENSIONS:
+                self.readonly_files.add(rel)
+            elif ext == ".pdf":
+                self.readonly_files.add(rel)
+
+            if extracted:
+                sidecar = upload_dir / f"{safe_name}.lecture.txt"
+                header = f"Contenu extrait du fichier importé « {orig_name} » :\n\n"
+                sidecar.write_text(header + extracted, encoding="utf-8")
+                text_rel = sidecar.relative_to(self.root).as_posix()
+                self.readonly_files.add(text_rel)
+
             if self._coder is not None:
                 self._sync_files_to_coder()
 
-            info_msg = f"Image jointe à la discussion : {safe_name}"
-            self.messages.append({"role": "info", "content": info_msg})
-            return {"ok": True, "path": rel, "message": info_msg}
+            att = {
+                "id": uuid.uuid4().hex[:10],
+                "display_name": orig_name,
+                "safe_name": safe_name,
+                "rel_path": rel,
+                "text_rel_path": text_rel,
+                "kind": parsed["kind"],
+                "ext": ext.lstrip(".").upper() or "FIC",
+                "size_kb": parsed["size_kb"],
+                "dimensions": parsed.get("dimensions") or "",
+                "url": f"/uploads/{urllib.parse.quote(safe_name)}",
+                "has_text": bool(extracted),
+            }
+            self.pending_uploads = [
+                u for u in self.pending_uploads if u.get("safe_name") != safe_name
+            ]
+            self.pending_uploads.append(att)
+
+            label = "Image prête" if parsed["kind"] == "image" else "Document prêt"
+            return {
+                "ok": True,
+                "path": rel,
+                "attachment": att,
+                "message": f"{label} : {orig_name}",
+            }
         except Exception as exc:
-            return {"ok": False, "error": f"Erreur lors de l'enregistrement de l'image : {exc}"}
+            return {"ok": False, "error": f"Erreur lors de la lecture du fichier : {exc}"}
+
+    def add_image_upload(self, filename: str, data_url: str) -> Dict:
+        return self.add_file_upload(filename, data_url)
+
+    def remove_pending_upload(self, upload_id: str) -> Dict:
+        clean_id = (upload_id or "").strip()
+        kept = []
+        for att in self.pending_uploads:
+            if att.get("id") == clean_id:
+                for rkey in ("rel_path", "text_rel_path"):
+                    rpath = att.get(rkey)
+                    if rpath:
+                        self.readonly_files.discard(rpath)
+            else:
+                kept.append(att)
+        self.pending_uploads = kept
+        if self._coder is not None:
+            self._sync_files_to_coder()
+        return {"ok": True}
 
     def run_verification(self) -> Dict:
         errors: List[str] = []
@@ -1071,8 +1218,58 @@ class AiderStudioBridge:
             return "architect"
         return None
 
+    def _is_vision_model(self, model_name: Optional[str] = None) -> bool:
+        target = (model_name or self.model_name or "").strip()
+        for item in DEFAULT_MODELS:
+            if item["id"] == target:
+                return bool(item.get("vision"))
+        low = target.lower()
+        return any(
+            k in low
+            for k in (
+                "vision",
+                "pixtral",
+                "llama-4-scout",
+                "gemini-",
+                "gpt-4o",
+                "sonnet",
+                "claude-3",
+                "-vl-",
+            )
+        )
+
+    def _has_active_image_uploads(self) -> bool:
+        all_att = self.pending_uploads + self.session_uploads
+        for att in all_att:
+            if att.get("kind") == "image" and f".{att.get('ext', '').lower()}" in IMAGE_EXTENSIONS:
+                return True
+        for rel in self.editable_files | self.readonly_files:
+            if Path(rel).suffix.lower() in IMAGE_EXTENSIONS:
+                return True
+        return False
+
+    def _pick_vision_model_for_turn(self) -> Optional[Dict]:
+        """Choisit automatiquement un modèle doté de la vue si le modèle actuel est 100 % texte."""
+        if self._is_vision_model(self.model_name):
+            return None
+        cur_prov = self._provider_for_model(self.model_name)
+        # 1. Priorité au modèle Vision du même service d'IA (ex. Groq -> Llama 4 Scout Vision)
+        for item in DEFAULT_MODELS:
+            if item.get("vision") and item["provider"] == cur_prov:
+                if self._has_key_for_provider(item["provider"]):
+                    return item
+        # 2. Sinon, premier service configuré disposant de la Vision
+        for item in DEFAULT_MODELS:
+            if item.get("vision") and self._has_key_for_provider(item["provider"]):
+                return item
+        return None
+
     def _ensure_coder(self, target_edit_format: Optional[str] = None):
-        if self._coder is not None and self._coder_edit_format == target_edit_format:
+        if (
+            self._coder is not None
+            and self._coder_edit_format == target_edit_format
+            and getattr(self, "_coder_model_id", None) == self.model_name
+        ):
             self._sync_files_to_coder()
             return self._coder
         if self._coder is not None:
@@ -1141,6 +1338,11 @@ class AiderStudioBridge:
         else:
             main_model = models.Model(self.model_name)
 
+        if self._is_vision_model(self.model_name):
+            main_model.info = {**(main_model.info or {}), "supports_vision": True}
+            if self.model_name.startswith("gemini/") or self.model_name == "sonnet":
+                main_model.info["supports_pdf_input"] = True
+
         repo = None
         if self.is_git_repo():
             try:
@@ -1179,6 +1381,7 @@ class AiderStudioBridge:
             coder.done_messages = list(self._saved_done_messages)
         self._coder = coder
         self._coder_edit_format = target_edit_format
+        self._coder_model_id = self.model_name
         self._coder_io = io
         return coder
 
@@ -1197,13 +1400,14 @@ class AiderStudioBridge:
         }
 
     def _auto_select_mentioned_files(self, prompt: str) -> None:
-        """Coche automatiquement les fichiers du projet nommés explicitement dans la demande."""
-        if self.mode != "code" or not prompt:
+        """Associe automatiquement les fichiers du projet nommés dans la phrase de l'utilisateur."""
+        if not prompt:
             return
         all_files = self.list_project_files(limit=400)
         if not all_files:
             return
 
+        target_set = self.editable_files if self.mode == "code" else self.readonly_files
         by_basename: Dict[str, List[str]] = {}
         for rel in all_files:
             base = rel.rsplit("/", 1)[-1].lower()
@@ -1212,14 +1416,17 @@ class AiderStudioBridge:
         low_prompt = prompt.lower()
         for rel in all_files:
             if len(rel) >= 5 and rel.lower() in low_prompt:
-                self.editable_files.add(rel)
+                if self.mode == "code" or rel not in self.editable_files:
+                    target_set.add(rel)
 
         tokens = re.findall(r"[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,6}", prompt)
         for tok in tokens:
             clean_tok = tok.strip("./").lower()
             matches = by_basename.get(clean_tok, [])
             if len(matches) == 1:
-                self.editable_files.add(matches[0])
+                found = matches[0]
+                if self.mode == "code" or found not in self.editable_files:
+                    target_set.add(found)
 
     def _build_boitier_system_context(self) -> str:
         """Construit les consignes d'identité et d'état en direct de BOITIER-CODE."""
@@ -1296,6 +1503,16 @@ class AiderStudioBridge:
                 "l'Explorateur à gauche (via « Rechercher un fichier... »)."
             )
 
+        if self.session_uploads:
+            up_items = []
+            for att in self.session_uploads[-10:]:
+                dims_note = f" ({att['dimensions']})" if att.get("dimensions") else ""
+                up_items.append(
+                    f"« {att['display_name']} » [{att['ext']}{dims_note}, "
+                    f"chemin local: {att['rel_path']}, URL aperçu: {att['url']}]"
+                )
+            lines.append("10. PIÈCES JOINTES PAR L'UTILISATEUR : " + " ; ".join(up_items))
+
         lines.append("=======================================================")
         return "\n".join(lines)
 
@@ -1308,12 +1525,22 @@ class AiderStudioBridge:
                 ed_model.system_prompt_prefix = ctx
 
     def send_chat_message(self, user_text: str) -> Dict:
-        prompt = (user_text or "").strip()
-        if not prompt:
-            return {"ok": False, "error": "Veuillez écrire un message."}
+        raw_prompt = (user_text or "").strip()
+        if not raw_prompt and not self.pending_uploads:
+            return {"ok": False, "error": "Veuillez écrire un message ou joindre un fichier."}
+
+        prompt = raw_prompt or "Analyse ce fichier joint et décris-moi simplement son contenu."
 
         with self.lock:
-            self.messages.append({"role": "user", "content": prompt})
+            turn_uploads = list(self.pending_uploads)
+            self.pending_uploads = []
+            if turn_uploads:
+                self.session_uploads.extend(turn_uploads)
+
+            user_entry: Dict = {"role": "user", "content": prompt}
+            if turn_uploads:
+                user_entry["attachments"] = turn_uploads
+            self.messages.append(user_entry)
 
             if not self.has_any_api_key():
                 guide = (
@@ -1395,15 +1622,44 @@ class AiderStudioBridge:
                     full_prompt = f"{extra}\n\nDemande : {prompt}"
                     self.web_snippets = []
 
+                has_images = self._has_active_image_uploads()
+                turn_has_new_image = any(a.get("kind") == "image" for a in turn_uploads)
+                original_model_name = self.model_name
+                vision_override = self._pick_vision_model_for_turn() if has_images else None
+                vision_note = ""
+
+                if vision_override is not None:
+                    self.model_name = vision_override["id"]
+                    if turn_has_new_image:
+                        vision_note = (
+                            f"*Lecture visuelle activée automatiquement avec "
+                            f"**{vision_override['label']}**.*\n\n"
+                        )
+                elif turn_has_new_image and not self._is_vision_model(self.model_name):
+                    vision_note = (
+                        "*Note : le modèle actuel traite uniquement le texte et les "
+                        "dimensions du fichier image. Pour que l'IA voie aussi le dessin "
+                        "ou la photo en détail, activez une clé Groq, Gemini ou Mistral "
+                        "dans Réglages.*\n\n"
+                    )
+
                 fallbacks = (
                     self._get_fallback_models(self.model_name) if self.auto_fallback else []
                 )
+                if has_images and fallbacks:
+                    vision_fb = [m for m in fallbacks if m.get("vision")]
+                    if vision_fb:
+                        fallbacks = vision_fb
+
                 orig_timeout = getattr(base_coder, "RETRY_TIMEOUT", 60)
                 if fallbacks:
                     base_coder.RETRY_TIMEOUT = 2
 
                 chosen_fmt = self._choose_edit_format(prompt)
+                if vision_override is not None and chosen_fmt == "architect":
+                    chosen_fmt = None
 
+                switched_permanently = False
                 try:
                     coder = self._ensure_coder(chosen_fmt)
                     self._sync_files_to_coder()
@@ -1422,8 +1678,10 @@ class AiderStudioBridge:
                     if not reply_text.strip() and had_err and fallbacks:
                         for candidate in fallbacks:
                             self.model_name = candidate["id"]
-                            self.settings["model"] = self.model_name
-                            self._save_settings()
+                            if vision_override is None:
+                                self.settings["model"] = self.model_name
+                                self._save_settings()
+                                switched_permanently = True
                             self._stash_coder_history()
                             coder = self._ensure_coder(chosen_fmt)
                             self._sync_files_to_coder()
@@ -1443,11 +1701,14 @@ class AiderStudioBridge:
                                 break
                 finally:
                     base_coder.RETRY_TIMEOUT = orig_timeout
+                    if vision_override is not None and not switched_permanently:
+                        self.model_name = original_model_name
 
                 if not reply_text.strip() and self._coder_io and self._coder_io.captured_notices:
                     reply_text = "\n".join(self._coder_io.captured_notices[-4:])
-                if fallback_note and reply_text:
-                    reply_text = fallback_note + reply_text
+                prefix_notes = fallback_note or vision_note
+                if prefix_notes and reply_text:
+                    reply_text = prefix_notes + reply_text
 
                 new_total = float(getattr(coder, "total_cost", 0.0) or 0.0)
                 self.last_message_cost = max(0.0, new_total - prev_cost)
@@ -1724,8 +1985,9 @@ class AiderStudioBridge:
         with self.lock:
             token = self._get_github_token()
             if not self._has_git_head():
+                refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
                 ok_f, _, err_f = run_git_command(
-                    ["fetch", "--depth=20", "origin", branch],
+                    ["fetch", "origin", refspec],
                     cwd=self.root,
                     github_token=token,
                     timeout=90,
@@ -1733,14 +1995,13 @@ class AiderStudioBridge:
                 if not ok_f:
                     return {"ok": False, "error": friendly_git_error(err_f)}
                 run_git_command(
-                    ["reset", "--mixed", f"origin/{branch}"], cwd=self.root, timeout=15
+                    ["reset", "--hard", f"origin/{branch}"], cwd=self.root, timeout=15
                 )
                 run_git_command(
                     ["branch", f"--set-upstream-to=origin/{branch}", branch],
                     cwd=self.root,
                     timeout=5,
                 )
-                run_git_command(["checkout", "--", "."], cwd=self.root, timeout=15)
             else:
                 ok, _, err = run_git_command(
                     ["pull", "--ff-only", "origin", branch],
@@ -1867,9 +2128,12 @@ class AiderStudioBridge:
             self.readonly_files.clear()
             self.session_commits.clear()
             self.web_snippets.clear()
+            self.pending_uploads = []
+            self.session_uploads = []
             self._saved_done_messages = []
             self._coder = None
             self._coder_edit_format = None
+            self._coder_model_id = None
             self._record_recent_project(self.root)
             self.messages = [self._welcome_message()]
             disp = self._display_project_name()
@@ -2063,6 +2327,7 @@ class AiderStudioBridge:
             "files": file_items,
             "editable_count": len(self.editable_files),
             "readonly_count": len(self.readonly_files),
+            "pending_uploads": self.pending_uploads,
             "messages": self.messages,
             "diff": self.get_diff_summary(),
             "commits": self.get_recent_commits(),

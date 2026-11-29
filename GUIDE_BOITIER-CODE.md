@@ -59,3 +59,16 @@ Dans votre dossier, vous disposez du **vrai lanceur Windows `BOITIER-CODE.exe`**
   - **Envoyer sur GitHub :** sauvegarde et met en ligne votre travail sur votre compte GitHub en 1 clic.
   - **Récupérer depuis GitHub :** met à jour votre ordinateur avec la dernière version en ligne.
   - **Créer ou ouvrir un projet :** démarrez un nouveau projet vierge ou ouvrez n'importe lequel de vos dépôts GitHub existants.
+
+---
+
+## 5. Joindre une image, un logo ou un document téléchargé
+
+Vous pouvez envoyer directement à **BOITIER-CODE** n'importe quel fichier présent sur votre PC (jusqu'à **10 Mo**) :
+- **Images et captures d'écran :** PNG, JPG, WEBP, GIF, SVG, ICO (votre image s'affiche en miniature directement dans la discussion et l'IA active automatiquement la **lecture visuelle**).
+- **Documents et fichiers :** PDF, Word (`.docx`), fichiers texte (`.txt`, `.md`), tableaux (`.csv`), pages `.html`, `.json`, etc.
+- **3 gestes simples au choix :**
+  1. Cliquez sur l'**icône trombone** à gauche de la zone où vous écrivez votre message.
+  2. **Glissez-déposez** votre fichier depuis votre dossier *Téléchargements* vers la discussion.
+  3. Faites **`Ctrl + V`** dans la zone de saisie pour coller directement une capture d'écran.
+
