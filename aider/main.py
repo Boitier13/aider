@@ -663,6 +663,14 @@ def main(argv=None, input=None, output=None, force_git_root=None, return_coder=F
 
     analytics.event("launched")
 
+    if args.studio and not return_coder:
+        from aider.studio import launch_studio
+
+        analytics.event("studio session")
+        launch_studio(root=git_root)
+        analytics.event("exit", reason="Studio session ended")
+        return
+
     if args.gui and not return_coder:
         if not check_streamlit_install(io):
             analytics.event("exit", reason="Streamlit not installed")

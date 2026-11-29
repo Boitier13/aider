@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light" data-font="inter">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BOITIER-CODE — Espace de travail</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+  />
+  <script>
+    (function () {
+      try {
+        var savedTheme = localStorage.getItem("boitier_code_theme");
+        var savedFont = localStorage.getItem("boitier_code_font");
+        if (savedTheme === "light" || savedTheme === "dark") {
+          document.documentElement.setAttribute("data-theme", savedTheme);
+        }
+        if (
+          savedFont === "inter" ||
+          savedFont === "georgia" ||
+          savedFont === "sans" ||
+          savedFont === "serif"
+        ) {
+          document.documentElement.setAttribute("data-font", savedFont);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
+</head>
+<body>
+
+  <!-- Barre supérieure épurée -->
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand">
+        <img src="/static/logo.png" alt="Logo BOITIER-CODE" class="brand-logo-img" />
+        <span>BOITIER-CODE</span>
+      </div>
+      <div
+        class="project-pill"
+        id="projectPill"
+        onclick="openGithubModal()"
+        title="Cliquez pour changer de projet ou gérer vos dépôts"
+      >
+        <span class="status-dot" id="statusDot"></span>
+        <span>Projet : <strong id="projectName">Chargement...</strong></span>
+      </div>
+      <button
+        class="icon-btn"
+        onclick="openNewProjectShortcut()"
+        title="Créer un nouveau projet vierge"
+      >
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span>Nouveau projet</span>
+      </button>
+    </div>
+
+    <!-- Choix du mode de travail : 2 boutons clairs -->
+    <div class="mode-switcher" role="tablist" aria-label="Mode de travail">
+      <button
+        class="mode-btn active"
+        data-mode="code"
+        onclick="changeMode('code')"
+        title="Agir sur le projet : crée ou modifie vos fichiers (avec réflexion approfondie automatique)"
+      >
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="16 18 22 12 16 6"></polyline>
+          <polyline points="8 6 2 12 8 18"></polyline>
+        </svg>
+        <span>Construire / Modifier</span>
+      </button>
+      <button
+        class="mode-btn"
+        data-mode="ask"
+        onclick="changeMode('ask')"
+        title="Parler sans rien modifier : explique, conseille et répond à vos questions en toute sécurité"
+      >
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>Discuter / Question</span>
+      </button>
+    </div>
+
+    <!-- Actions principales à droite -->
+    <div class="topbar-right">
+      <select class="control-select model-select-wide" id="modelSelect" title="Choisir le service d'intelligence artificielle" onchange="changeModel(this.value)">
+        <option value="groq/llama-3.3-70b-versatile">Groq — Llama 3.3 70B</option>
+      </select>
+
+      <button
+        class="github-top-btn"
+        id="githubTopBtn"
+        onclick="openGithubModal()"
+        title="Synchronisation GitHub et gestion des dépôts"
+      >
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.57 7.18 9.96.53.1.72-.23.72-.51v-1.8c-2.92.64-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.05.08 1.61 1.08 1.61 1.08.94 1.6 2.46 1.14 3.06.87.09-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.27-.47-1.34.1-2.79 0 0 .88-.28 2.89 1.08a10.03 10.03 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.79.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.71.97.71 1.96v2.9c0 .28.19.61.73.51A10.51 10.51 0 0 0 22.5 12c0-5.8-4.7-10.5-10.5-10.5Z" />
+        </svg>
+        <span id="githubTopLabel">GitHub</span>
+        <span class="gh-sync-pill" id="githubSyncBadge" style="display:none;">0</span>
+      </button>
+
+      <button class="icon-btn" onclick="openLivePreviewTab()" title="Visualiser l'application développée en direct">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+          <line x1="8" y1="21" x2="16" y2="21"></line>
+          <line x1="12" y1="17" x2="12" y2="21"></line>
+        </svg>
+        <span>Aperçu</span>
+      </button>
+
+      <button class="icon-btn" onclick="toggleRightPanel()" title="Afficher ou masquer le panneau latéral droit">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="15" y1="3" x2="15" y2="21"></line>
+        </svg>
+        <span>Panneau</span>
+      </button>
+
+      <button class="icon-btn" onclick="openSettingsModal()" title="Apparence, police et clés d'IA">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>Réglages</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Espace de travail principal -->
+  <main class="workspace" id="workspace">
+
+    <!-- Colonne gauche : Fichiers du projet & Outils -->
+    <aside class="sidebar">
+      <div class="files-section">
+        <div class="section-header">
+          <span>Fichiers du projet</span>
+          <span id="selectedCount">0 actif</span>
+        </div>
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            class="search-box"
+            id="fileSearch"
+            placeholder="Rechercher un fichier..."
+            oninput="renderFileList()"
+          />
+        </div>
+        <div class="file-list" id="fileList"></div>
+      </div>
+
+      <div class="tools-section">
+        <div class="section-header">
+          <span>Actions rapides</span>
+        </div>
+        <div class="quick-actions">
+          <button class="action-card" onclick="openWebModal()">
+            <span class="action-icon-box">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="2" y1="12" x2="22" y2="12"></line>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+              </svg>
+            </span>
+            <span>Importer page web</span>
+          </button>
+          <button class="action-card" onclick="triggerImageUpload()">
+            <span class="action-icon-box">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+            </span>
+            <span>Joindre une image</span>
+          </button>
+          <button class="action-card" onclick="runProjectCheck()">
+            <span class="action-icon-box">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                <polyline points="22 4 12 14.01 9 11.01"></polyline>
+              </svg>
+            </span>
+            <span>Vérifier erreurs</span>
+          </button>
+          <button class="action-card" onclick="resetConversation()">
+            <span class="action-icon-box">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+            </span>
+            <span>Nouvelle session</span>
+          </button>
+        </div>
+        <input
+          type="file"
+          id="hiddenImageInput"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          style="display:none"
+          onchange="handleImageSelected(event)"
+        />
+      </div>
+
+      <div class="helper-box">
+        <strong>Fonctionnement simplifié</strong>
+        Cochez les fichiers à prendre en compte dans la liste ci-dessus, puis décrivez votre objectif en français dans la conversation.
+      </div>
+    </aside>
+
+    <!-- Zone centrale : Discussion -->
+    <section class="chat-area">
+      <div class="mode-banner" id="modeBanner">
+        <span><strong>Mode Construire / Modifier :</strong> BOITIER-CODE réfléchit à votre demande, crée ou modifie les fichiers sélectionnés et sauvegarde chaque étape.</span>
+      </div>
+
+      <div class="messages" id="messages"></div>
+
+      <div class="composer-wrap">
+        <div class="suggestions">
+          <button class="suggestion-pill" onclick="fillPrompt('Explique-moi simplement comment est organisé ce projet')">
+            Expliquer l'organisation du projet
+          </button>
+          <button class="suggestion-pill" onclick="fillPrompt('Améliore la présentation visuelle des fichiers sélectionnés')">
+            Améliorer la présentation visuelle
+          </button>
+          <button class="suggestion-pill" onclick="fillPrompt('Vérifie s\'il y a des erreurs à corriger dans les fichiers sélectionnés')">
+            Vérifier les erreurs potentielles
+          </button>
+        </div>
+        <div class="composer">
+          <textarea
+            id="chatInput"
+            rows="1"
+            placeholder="Décrivez en français ce que vous souhaitez créer ou modifier..."
+            onkeydown="handleComposerKey(event)"
+          ></textarea>
+          <button class="send-btn" id="sendBtn" onclick="sendChat()">Envoyer</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Colonne droite : Modifications, Aperçu en direct, Historique & Fichier -->
+    <aside class="inspector" id="inspector">
+      <div class="inspector-tabs">
+        <button class="tab-btn active" id="tabBtnDiff" onclick="switchInspectorTab('diff')">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Modifications</span>
+        </button>
+        <button class="tab-btn" id="tabBtnPreview" onclick="switchInspectorTab('preview')">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+            <line x1="8" y1="21" x2="16" y2="21"></line>
+            <line x1="12" y1="17" x2="12" y2="21"></line>
+          </svg>
+          <span>Aperçu</span>
+        </button>
+        <button class="tab-btn" id="tabBtnHistory" onclick="switchInspectorTab('history')">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+          <span>Historique (<span id="commitsCount">0</span>)</span>
+        </button>
+        <button class="tab-btn" id="tabBtnFile" onclick="switchInspectorTab('file')">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+          </svg>
+          <span>Fichier</span>
+        </button>
+      </div>
+
+      <div class="inspector-body" id="tabDiff"></div>
+
+      <!-- Onglet Aperçu en direct des applications développées -->
+      <div class="inspector-body" id="tabPreview" style="display:none;">
+        <div class="preview-toolbar">
+          <select id="previewModeSelect" class="control-select" style="flex:1; min-width:130px;" onchange="updatePreviewFrame()">
+            <option value="static">Page HTML du projet</option>
+            <option value="port">Serveur local (Port)</option>
+          </select>
+          <select id="previewFileSelect" class="control-select" style="flex:1; min-width:120px;" onchange="updatePreviewFrame()">
+            <option value="">index.html</option>
+          </select>
+          <input
+            type="number"
+            id="previewPortInput"
+            value="3000"
+            min="1024"
+            max="65535"
+            style="display:none; width:82px; padding:5px 8px; border-radius:7px; border:1px solid var(--border); background:var(--bg-input); font-size:12.5px;"
+            title="Port de l'application locale (ex: 3000, 5000, 8000)"
+            onchange="updatePreviewFrame()"
+          />
+          <button class="btn-small" onclick="reloadPreviewFrame()" title="Actualiser l'aperçu">
+            Actualiser
+          </button>
+          <button class="btn-small" id="expandPreviewBtn" onclick="toggleWidePreview()" title="Agrandir ou réduire la largeur de l'aperçu">
+            Élargir
+          </button>
+          <a
+            id="openPreviewExternal"
+            href="/preview/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-small"
+            style="text-decoration:none;"
+            title="Ouvrir dans un nouvel onglet plein écran"
+          >
+            Plein écran
+          </a>
+        </div>
+        <iframe
+          id="livePreviewFrame"
+          class="preview-iframe"
+          src="about:blank"
+          title="Aperçu en direct de l'application"
+        ></iframe>
+      </div>
+
+      <div class="inspector-body" id="tabHistory" style="display:none;"></div>
+      <div class="inspector-body" id="tabFile" style="display:none;">
+        <p style="font-size:13px; color:var(--text-muted);">
+          Cliquez sur le bouton d'aperçu à droite d'un fichier dans la colonne de gauche pour afficher son contenu ici.
+        </p>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Fenêtre modale : Réglages -->
+  <div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettingsModal()">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:17px;">Réglages de BOITIER-CODE</h3>
+        <button class="btn-small" onclick="closeSettingsModal()">Fermer</button>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="modalThemeSelect">Apparence visuelle</label>
+          <select id="modalThemeSelect" onchange="previewAppearanceFromModal()">
+            <option value="light">Version claire (Par défaut)</option>
+            <option value="dark">Version sombre</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="modalFontSelect">Police d'écriture</label>
+          <select id="modalFontSelect" onchange="previewAppearanceFromModal()">
+            <option value="inter">Inter (Par défaut)</option>
+            <option value="georgia">Georgia</option>
+            <option value="sans">Sans-serif</option>
+            <option value="serif">Serif classique</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="modalLangSelect">Langue des réponses</label>
+          <select id="modalLangSelect">
+            <option value="fr">Français</option>
+            <option value="en">Anglais</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="modalDeepPlanning">Profondeur de réflexion (Construction)</label>
+          <select id="modalDeepPlanning">
+            <option value="auto">Automatique (Recommandé)</option>
+            <option value="always">Toujours approfondie (Plan + Code)</option>
+            <option value="fast">Rapide en 1 étape</option>
+          </select>
+        </div>
+      </div>
+
+      <label
+        style="display:flex; align-items:flex-start; gap:8px; font-size:12.5px; color:var(--text-main); cursor:pointer; padding:8px 10px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border);"
+      >
+        <input type="checkbox" id="modalAutoFallback" checked style="margin-top:2px; accent-color:var(--accent);" />
+        <span>
+          <strong>Relais automatique entre mes IA configurées</strong><br />
+          <span style="color:var(--text-muted);">Bascule automatiquement vers un autre service configuré si le modèle actif atteint sa limite gratuite.</span>
+        </span>
+      </label>
+
+      <hr style="border:none; border-top:1px solid var(--border); margin:4px 0;" />
+      <p style="font-size:12.5px; color:var(--text-muted);">
+        <strong>Services d'IA intégrés</strong> (clés enregistrées localement sur votre ordinateur, jamais envoyées sur GitHub) :
+      </p>
+
+      <div class="form-group">
+        <label for="keyGroq">1. Clé Groq</label>
+        <input type="password" id="keyGroq" placeholder="gsk_..." autocomplete="off" />
+      </div>
+
+      <div class="form-group">
+        <label for="keyGemini">2. Clé Google Gemini</label>
+        <input type="password" id="keyGemini" placeholder="AIza..." autocomplete="off" />
+      </div>
+
+      <div class="form-group">
+        <label for="keyModelscope">3. Clé ModelScope</label>
+        <input type="password" id="keyModelscope" placeholder="ms-..." autocomplete="off" />
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="keyCloudflare">4. Clé Cloudflare Workers AI</label>
+          <input type="password" id="keyCloudflare" placeholder="Clé API Cloudflare..." autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label for="keyCloudflareAccountId">Account ID Cloudflare</label>
+          <input type="text" id="keyCloudflareAccountId" placeholder="Ex: 8a1b2c3d4e..." autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="keyOpenrouter">5. Clé OpenRouter (modèles gratuits inclus)</label>
+        <input type="password" id="keyOpenrouter" placeholder="sk-or-..." autocomplete="off" />
+      </div>
+
+      <div class="form-group">
+        <label for="keyNvidia">6. Clé NVIDIA AI (NVIDIA NIM)</label>
+        <input type="password" id="keyNvidia" placeholder="nvapi-..." autocomplete="off" />
+      </div>
+
+      <details style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
+        <summary style="cursor:pointer; font-weight:600; padding:4px 0;">
+          Autres services optionnels (Claude, ChatGPT, DeepSeek)
+        </summary>
+        <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
+          <div class="form-group">
+            <label for="keyAnthropic">Clé Anthropic (Claude)</label>
+            <input type="password" id="keyAnthropic" placeholder="sk-ant-..." autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="keyOpenai">Clé OpenAI (ChatGPT)</label>
+            <input type="password" id="keyOpenai" placeholder="sk-..." autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="keyDeepseek">Clé DeepSeek</label>
+            <input type="password" id="keyDeepseek" placeholder="sk-..." autocomplete="off" />
+          </div>
+        </div>
+      </details>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+        <button class="btn-small" onclick="closeSettingsModal()">Annuler</button>
+        <button class="btn-primary" onclick="saveSettings()">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fenêtre modale : Importer une page web -->
+  <div class="modal-backdrop" id="webModal" onclick="if(event.target===this) closeWebModal()">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:17px;">Importer une page web dans la discussion</h3>
+        <button class="btn-small" onclick="closeWebModal()">Fermer</button>
+      </div>
+      <p style="font-size:13px; color:var(--text-muted);">
+        Indiquez l'adresse d'une page Internet (documentation, article, modèle) afin que BOITIER-CODE analyse son contenu.
+      </p>
+      <div class="form-group">
+        <label for="webUrlInput">Adresse du site (URL)</label>
+        <input type="url" id="webUrlInput" placeholder="https://exemple.fr/documentation" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn-small" onclick="closeWebModal()">Annuler</button>
+        <button class="btn-primary" id="webSubmitBtn" onclick="submitWebUrl()">Importer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fenêtre modale : Connexion GitHub & Projets -->
+  <div class="modal-backdrop" id="githubModal" onclick="if(event.target===this) closeGithubModal()">
+    <div class="modal modal-wide">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:17px; display:flex; align-items:center; gap:8px;">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.57 7.18 9.96.53.1.72-.23.72-.51v-1.8c-2.92.64-3.54-1.41-3.54-1.41-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.05.08 1.61 1.08 1.61 1.08.94 1.6 2.46 1.14 3.06.87.09-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.27-.47-1.34.1-2.79 0 0 .88-.28 2.89 1.08a10.03 10.03 0 0 1 5.26 0c2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.79.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.71.97.71 1.96v2.9c0 .28.19.61.73.51A10.51 10.51 0 0 0 22.5 12c0-5.8-4.7-10.5-10.5-10.5Z" />
+          </svg>
+          <span>Connexion GitHub &amp; Projets</span>
+        </h3>
+        <button class="btn-small" onclick="closeGithubModal()">Fermer</button>
+      </div>
+
+      <!-- Carte 1 : Synchronisation du projet actuel -->
+      <div class="gh-card">
+        <div class="gh-card-title">
+          <span>1. Synchroniser le projet actif avec GitHub</span>
+          <a
+            id="ghRepoWebLink"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-small"
+            style="text-decoration:none; display:none;"
+          >
+            Ouvrir sur GitHub.com
+          </a>
+        </div>
+
+        <div class="gh-status-line" id="ghCurrentRepoInfo">
+          Chargement des informations...
+        </div>
+
+        <div class="form-group" id="ghCommitNoteGroup">
+          <label for="ghCommitMessage">Note descriptive des modifications (optionnel)</label>
+          <input
+            type="text"
+            id="ghCommitMessage"
+            placeholder="Ex : Mise à jour de la page d'accueil"
+          />
+        </div>
+
+        <div class="gh-actions-row">
+          <button class="btn-primary" id="ghPushBtn" onclick="pushToGithub()">
+            Envoyer sur GitHub
+          </button>
+          <button class="btn-small" id="ghPullBtn" onclick="pullFromGithub()">
+            Récupérer depuis GitHub
+          </button>
+          <button class="btn-small" id="ghSaveLocalBtn" onclick="saveLocalCheckpoint()">
+            Sauvegarder sur le PC
+          </button>
+        </div>
+
+        <details id="ghLinkDetails" style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
+          <summary style="cursor:pointer; font-weight:600; padding:3px 0;">
+            Relier ce dossier à un dépôt existant ou créer un nouveau dépôt GitHub
+          </summary>
+          <div style="display:flex; flex-direction:column; gap:9px; margin-top:8px;">
+            <div class="form-group">
+              <label for="ghLinkRemoteInput">Option A — Relier à une adresse GitHub existante</label>
+              <div style="display:flex; gap:6px;">
+                <input
+                  type="text"
+                  id="ghLinkRemoteInput"
+                  style="flex:1;"
+                  placeholder="https://github.com/Boitier13/mon-projet"
+                />
+                <button class="btn-small" onclick="linkExistingGithubRepo()">Relier</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="ghNewRepoName">Option B — Créer un nouveau dépôt sur mon compte GitHub</label>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <input
+                  type="text"
+                  id="ghNewRepoName"
+                  style="flex:1; min-width:160px;"
+                  placeholder="Nom du projet (ex: mon-application)"
+                />
+                <select id="ghNewRepoVisibility">
+                  <option value="private">Privé</option>
+                  <option value="public">Public</option>
+                </select>
+                <button class="btn-small" onclick="createNewGithubRepo()">Créer sur GitHub</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Carte 2 : Créer ou ouvrir un projet -->
+      <div class="gh-card">
+        <div class="gh-card-title">
+          <span>2. Créer un nouveau projet ou ouvrir un projet existant</span>
+        </div>
+
+        <div class="form-group">
+          <label for="blankProjectNameInput">Démarrer un nouveau projet vierge (prêt avec aperçu en direct)</label>
+          <div style="display:flex; gap:8px;">
+            <input
+              type="text"
+              id="blankProjectNameInput"
+              style="flex:1;"
+              placeholder="Nom du nouveau projet (ex: mon-site-vitrine)"
+            />
+            <button class="btn-primary" id="createBlankProjectBtn" onclick="createBlankProject()">
+              Créer le projet
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="ghUserReposSelect">Sélectionner parmi mes dépôts GitHub</label>
+          <div style="display:flex; gap:8px;">
+            <select id="ghUserReposSelect" style="flex:1;">
+              <option value="">Chargement des dépôts...</option>
+            </select>
+            <button class="btn-primary" id="ghOpenSelectedBtn" onclick="cloneSelectedGithubRepo()">
+              Ouvrir
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="ghCloneUrlInput">Ou importer depuis une adresse GitHub</label>
+          <div style="display:flex; gap:8px;">
+            <input
+              type="text"
+              id="ghCloneUrlInput"
+              style="flex:1;"
+              placeholder="https://github.com/Boitier13/nom-du-projet"
+            />
+            <button class="btn-small" id="ghCloneUrlBtn" onclick="cloneCustomGithubUrl()">
+              Télécharger &amp; Ouvrir
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="localFolderInput">Ou ouvrir un dossier local sur cet ordinateur</label>
+          <div style="display:flex; gap:8px;">
+            <input
+              type="text"
+              id="localFolderInput"
+              style="flex:1;"
+              placeholder="Ex : C:\Users\Vous\Documents\MonProjet"
+            />
+            <button class="btn-small" onclick="openLocalProjectFolder()">Ouvrir le dossier</button>
+          </div>
+        </div>
+
+        <div id="recentProjectsSection" style="display:none;">
+          <div style="font-size:12px; font-weight:600; color:var(--text-muted); margin-bottom:5px;">
+            Projets récents :
+          </div>
+          <div class="recent-projects-wrap" id="recentProjectsList"></div>
+        </div>
+      </div>
+
+      <!-- Carte 3 : Mon compte GitHub -->
+      <div class="gh-card">
+        <div class="gh-card-title">
+          <span>3. Authentification du compte GitHub</span>
+          <span class="gh-badge" id="ghAccountBadge">Vérification...</span>
+        </div>
+
+        <p style="font-size:12.5px; color:var(--text-muted);">
+          Enregistrez votre jeton d'accès personnel GitHub pour accéder à vos dépôts privés et synchroniser votre travail en un clic sur Windows (conservé uniquement sur votre PC) :
+        </p>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input
+            type="password"
+            id="ghTokenInput"
+            style="flex:1; min-width:210px; padding:8px 10px; border-radius:8px; border:1px solid var(--border); background:var(--bg-input);"
+            placeholder="ghp_... ou github_pat_..."
+            autocomplete="off"
+          />
+          <button class="btn-primary" id="ghConnectBtn" onclick="connectGithubToken()">
+            Connecter le compte
+          </button>
+        </div>
+
+        <div style="font-size:12px; color:var(--text-muted);">
+          Génération d'une clé sur GitHub :
+          <a
+            href="https://github.com/settings/tokens/new?description=BOITIER-CODE&scopes=repo"
+            target="_blank"
+            rel="noopener noreferrer"
+            style="color:var(--accent); font-weight:600;"
+          >
+            Ouvrir la page officielle GitHub Tokens (sélectionner l'autorisation « repo »)
+          </a>.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/app.js?v=7"></script>
+</body>
+</html>

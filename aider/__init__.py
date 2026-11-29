@@ -1,4 +1,7 @@
-from packaging import version
+try:
+    from packaging import version
+except ImportError:
+    version = None
 
 __version__ = "0.86.3.dev"
 safe_version = __version__
@@ -10,7 +13,7 @@ except Exception:
 
 if type(__version__) is not str:
     __version__ = safe_version + "+type"
-else:
+elif version is not None:
     try:
         if version.parse(__version__) < version.parse(safe_version):
             __version__ = safe_version + "+less"
