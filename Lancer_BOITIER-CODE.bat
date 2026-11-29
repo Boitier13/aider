@@ -36,9 +36,9 @@ if %errorlevel% neq 0 (
 )
 
 echo ==============================================================
-echo   Ouverture de votre espace de travail BOITIER-CODE...
-echo   Votre navigateur va s'ouvrir automatiquement.
-echo   ^(Laissez cette fenetre ouverte pendant votre travail^)
+echo   Demarrage de l'application BOITIER-CODE...
+echo   Ouverture dans sa propre fenetre logicielle independante.
+echo   ^(Reduisez cette fenetre pendant que vous travaillez^)
 echo ==============================================================
 %PY_CMD% "%~dp0studio.py"
 if %errorlevel% neq 0 (
