@@ -712,15 +712,16 @@ class TestAiderStudio(unittest.TestCase):
             up_srv.server_close()
 
     def test_pure_python_pagerank_numpy_guard_and_vision_fallbacks(self):
+        import importlib.util
         import os
         import sys
         from unittest import mock
 
         from aider.studio.bridge import _pure_python_pagerank
 
-        # 1. Vérifie le blocage préventif de NumPy/SciPy (évite 'cannot load module more than once')
-        self.assertIn("numpy", sys.modules)
-        self.assertIsNone(sys.modules["numpy"])
+        # 1. Vérifie le blocage propre de NumPy/SciPy via PathFinder (sans polluer sys.modules)
+        self.assertNotIn("numpy", sys.modules)
+        self.assertIsNone(importlib.util.find_spec("numpy"))
         with self.assertRaises(ImportError):
             __import__("numpy")
 
@@ -763,12 +764,76 @@ class TestAiderStudio(unittest.TestCase):
             self.assertIn("mistral/pixtral-12b-2409", fb_ids)
             self.assertNotIn("groq/llama-3.3-70b-versatile", fb_ids)
 
-        # 4. Vérifie la protection anti-remplissage automatique Edge sur #fileSearch
+        # 4. Vérifie la protection anti-remplissage automatique Edge sur #fileSearch et les clés API
         with urllib.request.urlopen(self.base_url + "/", timeout=5) as resp:
             html_txt = resp.read().decode("utf-8")
         self.assertIn('id="fileSearch"', html_txt)
         self.assertIn('name="boitier_explorer_filter"', html_txt)
-        self.assertIn('autocomplete="new-password"', html_txt)
+        self.assertNotIn('type="password"', html_txt)
+        self.assertIn('class="secret-key-input"', html_txt)
+        self.assertIn("onpointerdown", html_txt)
+
+    def test_edge_autofill_cleanup_fast_mode_and_key_tester(self):
+        import sys
+        from unittest import mock
+
+        # 1. Simule une pollution par le gestionnaire de mots de passe Edge :
+        # la clé Cloudflare a été recopiée par erreur dans Groq, Gemini et Mistral
+        cf_token = "cf_secret_token_9988776655"
+        cf_acc = "abcdef1234567890abcdef1234567890"
+        try:
+            res = self._post_json(
+                "/api/settings",
+                {
+                    "api_keys": {
+                        "cloudflare": cf_token,
+                        "cloudflare_account_id": cf_acc,
+                        "groq": cf_token,
+                        "gemini": cf_token,
+                        "mistral": cf_acc,
+                    }
+                },
+            )
+            self.assertTrue(res["ok"])
+            provs = res["state"]["providers"]
+            self.assertTrue(provs["cloudflare"]["configured"])
+            self.assertTrue(provs["cloudflare_account_id"]["configured"])
+            # Les doublons pollués doivent avoir été nettoyés automatiquement
+            self.assertFalse(provs["groq"]["configured"])
+            self.assertFalse(provs["gemini"]["configured"])
+            self.assertFalse(provs["mistral"]["configured"])
+
+            # 2. Vérifie l'avertissement non destructif sur le format d'une clé
+            res_warn = self._post_json(
+                "/api/settings",
+                {"api_keys": {"groq": "wrong_prefix_key_123456"}},
+            )
+            self.assertTrue(res_warn["ok"])
+            self.assertIn("gsk_", res_warn["state"]["providers"]["groq"]["warning"])
+
+            # 3. Vérifie que le basculement vers Discuter / Question incrémente state_seq
+            s1 = self._post_json("/api/mode", {"mode": "ask"})
+            self.assertTrue(s1["ok"])
+            self.assertEqual(s1["state"]["mode"], "ask")
+            seq1 = s1["state"]["state_seq"]
+            s2 = self._post_json("/api/mode", {"mode": "code"})
+            self.assertTrue(s2["ok"])
+            self.assertEqual(s2["state"]["mode"], "code")
+            self.assertGreater(s2["state"]["state_seq"], seq1)
+
+            # 4. Vérifie le diagnostic POST /api/test-keys
+            fake_litellm = mock.MagicMock()
+            fake_litellm.completion.return_value = {"id": "ok"}
+            with mock.patch.dict(sys.modules, {"litellm": fake_litellm}):
+                diag = self._post_json("/api/test-keys", {})
+            self.assertTrue(diag["ok"])
+            self.assertIn("cloudflare", diag["results"])
+            self.assertTrue(diag["results"]["cloudflare"]["ok"])
+        finally:
+            self._post_json(
+                "/api/settings",
+                {"api_keys": {"cloudflare": "", "cloudflare_account_id": "", "groq": ""}},
+            )
 
 
 if __name__ == "__main__":

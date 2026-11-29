@@ -259,25 +259,30 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 str(body.get("path", "")),
                 str(body.get("status", "inactive")),
             )
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 
         if path == "/api/mode":
             res = bridge.set_mode(str(body.get("mode", "code")))
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 
         if path == "/api/model":
             res = bridge.set_model(str(body.get("model", "")))
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 
         if path == "/api/settings":
             res = bridge.update_preferences(body)
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
+            self._send_json(res)
+            return
+
+        if path == "/api/test-keys":
+            res = bridge.test_configured_providers()
             self._send_json(res)
             return
 
@@ -289,13 +294,13 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/clear":
             res = bridge.clear_chat()
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 
         if path == "/api/web":
             res = bridge.add_web_page(str(body.get("url", "")))
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 
@@ -304,7 +309,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 str(body.get("filename", "")),
                 str(body.get("data_url", "")),
             )
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 
@@ -313,13 +318,13 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 str(body.get("filename", "")),
                 str(body.get("data_url", "")),
             )
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 
         if path == "/api/upload/remove":
             res = bridge.remove_pending_upload(str(body.get("id", "")))
-            res["state"] = bridge.get_state()
+            res["state"] = bridge.get_state(use_cache=True)
             self._send_json(res)
             return
 

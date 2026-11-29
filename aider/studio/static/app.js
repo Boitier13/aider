@@ -5,6 +5,10 @@ let isSending = false;
 let toastTimer = null;
 let cachedGithubRepos = [];
 let previewInitialized = false;
+let lastAppliedStateSeq = 0;
+let pendingModeOverride = null;
+let lastModeTarget = null;
+let keysRevealed = false;
 
 /* État de l'explorateur par dossiers et de l'aperçu mobile */
 let explorerTreeMode = true;
@@ -964,6 +968,18 @@ function renderHistoryPanel() {
 }
 
 function updateUI(newState) {
+  if (!newState) return;
+  if (newState.state_seq && newState.state_seq < lastAppliedStateSeq) {
+    return;
+  }
+  if (newState.state_seq) {
+    lastAppliedStateSeq = newState.state_seq;
+  }
+  if (pendingModeOverride) {
+    newState.mode = pendingModeOverride;
+  } else {
+    lastModeTarget = newState.mode;
+  }
   appState = newState;
   let localTheme = null;
   let localFont = null;
@@ -1035,16 +1051,46 @@ async function previewFile(path) {
 }
 
 async function changeMode(mode) {
-  const res = await apiPost("/api/mode", { mode });
-  if (res.state) updateUI(res.state);
+  if (lastModeTarget === mode && appState && appState.mode === mode) {
+    return;
+  }
+  lastModeTarget = mode;
+  pendingModeOverride = mode;
+
+  if (appState) {
+    appState.mode = mode;
+    renderTopBar();
+  } else {
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mode === mode);
+    });
+  }
+
   const names = {
     code: "Mode Construire / Modifier activé",
     ask: "Mode Discuter / Question activé",
   };
   showToast(names[mode] || "Mode mis à jour");
+
+  try {
+    const res = await apiPost("/api/mode", { mode });
+    if (pendingModeOverride === mode) {
+      pendingModeOverride = null;
+      if (res && res.state) updateUI(res.state);
+    }
+  } catch (err) {
+    if (pendingModeOverride === mode) {
+      pendingModeOverride = null;
+    }
+    showToast("Erreur lors du changement de mode");
+  }
 }
 
 async function changeModel(model) {
+  if (appState) {
+    appState.model = model;
+    renderTopBar();
+  }
   const res = await apiPost("/api/model", { model });
   if (res.state) updateUI(res.state);
   showToast("Modèle actif mis à jour");
@@ -1296,11 +1342,139 @@ function setupDropAndPasteHandlers() {
 /* Fenêtre des Réglages */
 let appearanceBeforeModal = null;
 
+function renderKeyHintsFromState(providers) {
+  const slugs = [
+    "groq",
+    "gemini",
+    "modelscope",
+    "cloudflare",
+    "openrouter",
+    "nvidia",
+    "mistral",
+    "codestral",
+    "anthropic",
+    "openai",
+    "deepseek",
+  ];
+  slugs.forEach((slug) => {
+    const el = document.getElementById("hint_" + slug);
+    if (!el) return;
+    const info = (providers && providers[slug]) || {};
+    if (info.warning) {
+      el.className = "key-hint warn";
+      el.textContent = "— " + info.warning;
+    } else if (info.configured) {
+      el.className = "key-hint ok";
+      el.textContent = "— Enregistrée";
+    } else {
+      el.className = "key-hint";
+      el.textContent = "";
+    }
+  });
+}
+
+function toggleRevealKeys() {
+  keysRevealed = !keysRevealed;
+  document.querySelectorAll(".secret-key-input").forEach((inp) => {
+    inp.classList.toggle("revealed", keysRevealed);
+  });
+  const btn = document.getElementById("btnToggleRevealKeys");
+  if (btn) {
+    btn.textContent = keysRevealed ? "Masquer les clés" : "Afficher les clés";
+  }
+}
+
+function buildSettingsPayload() {
+  const dpSel = document.getElementById("modalDeepPlanning");
+  const fbBox = document.getElementById("modalAutoFallback");
+  return {
+    theme: document.getElementById("modalThemeSelect").value,
+    font: document.getElementById("modalFontSelect").value,
+    chat_language: document.getElementById("modalLangSelect").value,
+    deep_planning: dpSel ? dpSel.value : "auto",
+    auto_fallback: fbBox ? fbBox.checked : true,
+    api_keys: {
+      groq: document.getElementById("keyGroq").value.trim(),
+      gemini: document.getElementById("keyGemini").value.trim(),
+      modelscope: document.getElementById("keyModelscope").value.trim(),
+      cloudflare: document.getElementById("keyCloudflare").value.trim(),
+      cloudflare_account_id: document.getElementById("keyCloudflareAccountId").value.trim(),
+      openrouter: document.getElementById("keyOpenrouter").value.trim(),
+      nvidia: document.getElementById("keyNvidia").value.trim(),
+      mistral: document.getElementById("keyMistral").value.trim(),
+      codestral: document.getElementById("keyCodestral").value.trim(),
+      anthropic: document.getElementById("keyAnthropic").value.trim(),
+      openai: document.getElementById("keyOpenai").value.trim(),
+      deepseek: document.getElementById("keyDeepseek").value.trim(),
+    },
+  };
+}
+
+async function testConfiguredKeys() {
+  const btn = document.getElementById("btnTestKeys");
+  const box = document.getElementById("keyTestResults");
+  if (!btn || !box) return;
+
+  btn.disabled = true;
+  btn.textContent = "Vérification en cours...";
+  box.classList.remove("hidden");
+  box.innerHTML = '<span style="color:var(--text-muted);">Test de connexion vers vos services configurés...</span>';
+
+  try {
+    const saved = await apiPost("/api/settings", buildSettingsPayload());
+    if (saved.state) {
+      updateUI(saved.state);
+      renderKeyHintsFromState(saved.state.providers || {});
+    }
+    const res = await apiPost("/api/test-keys", {});
+    const entries = Object.entries(res.results || {});
+    if (!entries.length) {
+      box.innerHTML =
+        '<span style="color:var(--warning);">Aucune clé enregistrée à tester. Collez au moins une clé ci-dessous.</span>';
+      return;
+    }
+    box.innerHTML = entries
+      .map(([slug, info]) => {
+        const hintEl = document.getElementById("hint_" + slug);
+        if (hintEl) {
+          hintEl.className = info.ok ? "key-hint ok" : "key-hint err";
+          hintEl.textContent = "— " + info.detail;
+        }
+        const color = info.ok ? "var(--success)" : "var(--danger)";
+        return `
+          <div class="key-test-row">
+            <strong>${escapeHtml(info.label)}</strong>
+            <span style="color:${color}; font-weight:500;">${escapeHtml(info.detail)}</span>
+          </div>
+        `;
+      })
+      .join("");
+    showToast(res.summary || "Vérification terminée");
+  } catch (err) {
+    box.innerHTML = '<span style="color:var(--danger);">Impossible de contacter le moteur local.</span>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Tester mes clés configurées";
+  }
+}
+
 function openSettingsModal() {
   appearanceBeforeModal = {
     theme: document.documentElement.getAttribute("data-theme") || "vscode-dark",
     font: document.documentElement.getAttribute("data-font") || "vscode",
   };
+  keysRevealed = false;
+  document.querySelectorAll(".secret-key-input").forEach((inp) => {
+    inp.classList.remove("revealed");
+  });
+  const revBtn = document.getElementById("btnToggleRevealKeys");
+  if (revBtn) revBtn.textContent = "Afficher les clés";
+  const testBox = document.getElementById("keyTestResults");
+  if (testBox) {
+    testBox.innerHTML = "";
+    testBox.classList.add("hidden");
+  }
+
   if (appState) {
     const curTheme =
       document.documentElement.getAttribute("data-theme") || appState.theme || "vscode-dark";
@@ -1328,6 +1502,7 @@ function openSettingsModal() {
     document.getElementById("keyAnthropic").value = (p.anthropic && p.anthropic.masked) || "";
     document.getElementById("keyOpenai").value = (p.openai && p.openai.masked) || "";
     document.getElementById("keyDeepseek").value = (p.deepseek && p.deepseek.masked) || "";
+    renderKeyHintsFromState(p);
   }
   document.getElementById("settingsModal").classList.add("open");
 }
@@ -1341,37 +1516,8 @@ function closeSettingsModal(restoreUnsaved = true) {
 }
 
 async function saveSettings() {
-  const theme = document.getElementById("modalThemeSelect").value;
-  const font = document.getElementById("modalFontSelect").value;
-  const chat_language = document.getElementById("modalLangSelect").value;
-  const dpSel = document.getElementById("modalDeepPlanning");
-  const deep_planning = dpSel ? dpSel.value : "auto";
-  const fbBox = document.getElementById("modalAutoFallback");
-  const auto_fallback = fbBox ? fbBox.checked : true;
-
-  applyAppearance(theme, font, true);
-
-  const payload = {
-    theme,
-    font,
-    chat_language,
-    deep_planning,
-    auto_fallback,
-    api_keys: {
-      groq: document.getElementById("keyGroq").value.trim(),
-      gemini: document.getElementById("keyGemini").value.trim(),
-      modelscope: document.getElementById("keyModelscope").value.trim(),
-      cloudflare: document.getElementById("keyCloudflare").value.trim(),
-      cloudflare_account_id: document.getElementById("keyCloudflareAccountId").value.trim(),
-      openrouter: document.getElementById("keyOpenrouter").value.trim(),
-      nvidia: document.getElementById("keyNvidia").value.trim(),
-      mistral: document.getElementById("keyMistral").value.trim(),
-      codestral: document.getElementById("keyCodestral").value.trim(),
-      anthropic: document.getElementById("keyAnthropic").value.trim(),
-      openai: document.getElementById("keyOpenai").value.trim(),
-      deepseek: document.getElementById("keyDeepseek").value.trim(),
-    },
-  };
+  const payload = buildSettingsPayload();
+  applyAppearance(payload.theme, payload.font, true);
 
   const res = await apiPost("/api/settings", payload);
   if (res.state) updateUI(res.state);

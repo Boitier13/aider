@@ -350,16 +350,24 @@ textarea {
 .mode-btn {
   border: none;
   background: transparent;
-  padding: 5px 11px;
+  padding: 6px 13px;
   border-radius: 5px;
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 400;
   color: var(--text-muted);
-  transition: all 0.14s ease;
+  transition: background 0.1s ease, color 0.1s ease;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.mode-btn svg,
+.mode-btn span {
+  pointer-events: none;
 }
 
 .mode-btn:hover {
@@ -2259,4 +2267,54 @@ textarea {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* Champs de clés protégés contre l'écrasement par le gestionnaire de mots de passe */
+.secret-key-input {
+  -webkit-text-security: disc;
+  font-family: var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.secret-key-input.revealed {
+  -webkit-text-security: none;
+}
+
+.key-hint {
+  font-size: 11px;
+  font-style: italic;
+  font-weight: 400;
+  margin-left: 6px;
+}
+
+.key-hint.ok {
+  color: var(--success);
+}
+
+.key-hint.warn {
+  color: var(--warning);
+}
+
+.key-hint.err {
+  color: var(--danger);
+}
+
+.key-test-results {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.key-test-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 
