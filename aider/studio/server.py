@@ -1,0 +1,452 @@
+import argparse
+import json
+import mimetypes
+import socket
+import sys
+import threading
+import urllib.parse
+import urllib.request
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Optional
+
+from .bridge import AiderStudioBridge
+
+STATIC_DIR = Path(__file__).parent / "static"
+MAX_BODY_BYTES = 12 * 1024 * 1024
+
+MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
+
+
+class StudioHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+    def __init__(self, server_address, handler_class, bridge: AiderStudioBridge):
+        super().__init__(server_address, handler_class)
+        self.bridge = bridge
+
+
+class StudioRequestHandler(BaseHTTPRequestHandler):
+    server: StudioHTTPServer
+
+    def log_message(self, format, *args):
+        # Garde la console propre et silencieuse
+        return
+
+    def _send_json(self, payload: dict, status: int = HTTPStatus.OK) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _serve_static(self, filename: str) -> None:
+        target = (STATIC_DIR / filename).resolve()
+        if not target.is_relative_to(STATIC_DIR.resolve()) or not target.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND, "Fichier introuvable")
+            return
+
+        data = target.read_bytes()
+        ctype = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _serve_project_preview(self, rel_path: str) -> None:
+        bridge = self.server.bridge
+        clean_rel = urllib.parse.unquote(rel_path or "").lstrip("/")
+        if not clean_rel:
+            info = bridge.get_preview_info()
+            clean_rel = info.get("default_entry") or "index.html"
+
+        safe = bridge.resolve_safe_path(clean_rel)
+        if safe and safe.is_dir():
+            safe = bridge.resolve_safe_path(f"{clean_rel.rstrip('/')}/index.html")
+
+        if not safe or not safe.is_file():
+            html = (
+                "<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>"
+                "<style>body{font-family:Inter,sans-serif;padding:32px;color:#475569;"
+                "background:#f8fafc;line-height:1.6;}h3{color:#0f172a;margin-top:0;}</style>"
+                "</head><body><h3>Aperçu prêt</h3>"
+                "<p>Dès que votre projet contient un fichier <code>index.html</code> "
+                "(ou que vous connectez un port d'application ci-dessus), le rendu visuel "
+                "s'affiche directement dans cet espace.</p></body></html>"
+            ).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(html)
+            return
+
+        data = safe.read_bytes()
+        guessed, _ = mimetypes.guess_type(str(safe))
+        ctype = MIME_TYPES.get(safe.suffix.lower()) or guessed or "application/octet-stream"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _proxy_local_port(self, port_str: str, subpath: str, query: str) -> None:
+        if not port_str.isdigit():
+            self.send_error(HTTPStatus.BAD_REQUEST, "Port invalide")
+            return
+        port = int(port_str)
+        server_port = self.server.server_address[1]
+        if port < 1024 or port > 65535 or port == server_port:
+            self.send_error(HTTPStatus.BAD_REQUEST, "Port non autorisé")
+            return
+
+        qs_part = f"?{query}" if query else ""
+        target_url = f"http://127.0.0.1:{port}/{subpath.lstrip('/')}{qs_part}"
+        try:
+            req = urllib.request.Request(target_url, headers={"User-Agent": "BOITIER-CODE/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = resp.read()
+                ctype = resp.headers.get("Content-Type", "text/html; charset=utf-8")
+                self.send_response(resp.status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+        except Exception:
+            html = (
+                "<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>"
+                "<style>body{font-family:Inter,sans-serif;padding:32px;color:#475569;"
+                "background:#f8fafc;line-height:1.6;}h3{color:#0f172a;margin-top:0;}</style>"
+                f"</head><body><h3>Aucune application active sur le port {port}</h3>"
+                "<p>Démarrez votre serveur local sur ce port puis cliquez sur "
+                "<strong>Actualiser</strong>.</p></body></html>"
+            ).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+
+    def _read_json_body(self) -> Optional[dict]:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+
+        if length <= 0:
+            return {}
+        if length > MAX_BODY_BYTES:
+            self._send_json(
+                {"ok": False, "error": "Données envoyées trop volumineuses."},
+                status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+            )
+            return None
+
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            self._send_json(
+                {"ok": False, "error": "Format de requête invalide."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+            return None
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path in ("/", "/index.html"):
+            self._serve_static("index.html")
+            return
+
+        if path.startswith("/static/"):
+            rel = path[len("/static/") :]
+            self._serve_static(rel)
+            return
+
+        if path == "/preview" or path.startswith("/preview/"):
+            rel = path[len("/preview") :].lstrip("/")
+            self._serve_project_preview(rel)
+            return
+
+        if path.startswith("/app-proxy/"):
+            rest = path[len("/app-proxy/") :]
+            parts = rest.split("/", 1)
+            port_str = parts[0]
+            subpath = parts[1] if len(parts) > 1 else ""
+            self._proxy_local_port(port_str, subpath, parsed.query)
+            return
+
+        if path == "/api/state":
+            self._send_json(self.server.bridge.get_state())
+            return
+
+        if path == "/api/file-content":
+            qs = urllib.parse.parse_qs(parsed.query)
+            rel_path = (qs.get("path") or [""])[0]
+            self._send_json(self.server.bridge.read_file_preview(rel_path))
+            return
+
+        if path == "/api/github/account":
+            res = self.server.bridge.get_github_account_and_repos()
+            res["state"] = self.server.bridge.get_state()
+            self._send_json(res)
+            return
+
+        self.send_error(HTTPStatus.NOT_FOUND, "Page introuvable")
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        body = self._read_json_body()
+        if body is None:
+            return
+
+        bridge = self.server.bridge
+
+        if path == "/api/files/toggle":
+            res = bridge.toggle_file(
+                str(body.get("path", "")),
+                str(body.get("status", "inactive")),
+            )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/mode":
+            res = bridge.set_mode(str(body.get("mode", "code")))
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/model":
+            res = bridge.set_model(str(body.get("model", "")))
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/settings":
+            res = bridge.update_preferences(body)
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/chat":
+            res = bridge.send_chat_message(str(body.get("message", "")))
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/clear":
+            res = bridge.clear_chat()
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/web":
+            res = bridge.add_web_page(str(body.get("url", "")))
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/image":
+            res = bridge.add_image_upload(
+                str(body.get("filename", "")),
+                str(body.get("data_url", "")),
+            )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/check":
+            res = bridge.run_verification()
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/undo":
+            commit_hash = body.get("commit_hash")
+            res = bridge.undo_last_commit(str(commit_hash) if commit_hash else None)
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/github/connect":
+            res = bridge.connect_github_account(str(body.get("token", "")))
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/github/save":
+            res = bridge.save_local_checkpoint(str(body.get("message", "")))
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/github/push":
+            res = bridge.push_to_github(
+                commit_message=str(body.get("message", "")),
+                include_unsaved=bool(body.get("include_unsaved", True)),
+            )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/github/pull":
+            res = bridge.pull_from_github()
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/github/clone":
+            res = bridge.clone_or_open_github_repo(
+                str(body.get("repo", "")),
+                str(body.get("dest_parent", "")),
+            )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/github/link":
+            res = bridge.link_or_create_github_repo(
+                name=str(body.get("name", "")),
+                description=str(body.get("description", "")),
+                private=bool(body.get("private", True)),
+                remote_url=str(body.get("remote_url", "")),
+            )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/project/open":
+            res = bridge.switch_project(str(body.get("folder_path", "")))
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        if path == "/api/project/create":
+            res = bridge.create_blank_project(
+                str(body.get("name", "")),
+                str(body.get("dest_parent", "")),
+            )
+            res["state"] = bridge.get_state()
+            self._send_json(res)
+            return
+
+        self._send_json(
+            {"ok": False, "error": "Action inconnue."},
+            status=HTTPStatus.NOT_FOUND,
+        )
+
+
+def _find_available_port(host: str, preferred_port: int) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, preferred_port))
+            return preferred_port
+        except OSError:
+            sock.bind((host, 0))
+            return sock.getsockname()[1]
+
+
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    root: Optional[str] = None,
+    settings_path: Optional[Path] = None,
+) -> StudioHTTPServer:
+    bridge = AiderStudioBridge(root=root, settings_path=settings_path)
+    actual_port = _find_available_port(host, port) if port != 0 else 0
+    return StudioHTTPServer((host, actual_port), StudioRequestHandler, bridge)
+
+
+def launch_studio(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    open_browser: bool = True,
+    root: Optional[str] = None,
+) -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+    server = create_server(host=host, port=port, root=root)
+    bound_port = server.server_address[1]
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{display_host}:{bound_port}"
+
+    print("=" * 60)
+    print("  BOITIER-CODE est démarré.")
+    print(f"  Projet actif  : {server.bridge._display_project_name()}")
+    print(f"  Adresse web   : {url}")
+    print("  Appuyez sur Ctrl+C pour arrêter l'application.")
+    print("=" * 60, flush=True)
+
+    if open_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nArrêt de BOITIER-CODE. À bientôt !")
+    finally:
+        server.server_close()
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Lance l'interface web française BOITIER-CODE."
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Adresse d'écoute du serveur (défaut: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Port du serveur web (défaut: 8765)",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Ne pas ouvrir automatiquement le navigateur",
+    )
+    parser.add_argument(
+        "--root",
+        default=None,
+        help="Dossier du projet à ouvrir (défaut: dossier actuel)",
+    )
+    args = parser.parse_args(argv)
+    return launch_studio(
+        host=args.host,
+        port=args.port,
+        open_browser=not args.no_browser,
+        root=args.root,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

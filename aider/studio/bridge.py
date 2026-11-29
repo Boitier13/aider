@@ -1,0 +1,1790 @@
+import base64
+import html.parser
+import json
+import os
+import py_compile
+import re
+import shutil
+import subprocess
+import threading
+import urllib.request
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from .github_sync import (
+    create_user_github_repo,
+    ensure_git_identity,
+    fetch_user_github_repos,
+    friendly_git_error,
+    normalize_github_clone_target,
+    parse_github_remote,
+    run_git_command,
+    verify_github_account,
+)
+
+PROVIDER_ENV_MAP = {
+    "groq": "GROQ_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "modelscope": "MODELSCOPE_API_KEY",
+    "cloudflare": "CLOUDFLARE_API_KEY",
+    "cloudflare_account_id": "CLOUDFLARE_ACCOUNT_ID",
+    "openrouter": "OPENROUTER_API_KEY",
+    "nvidia": "NVIDIA_NIM_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+}
+
+NON_SECRET_PROVIDER_FIELDS = {"cloudflare_account_id"}
+
+PROVIDER_LABELS = {
+    "groq": "Groq",
+    "gemini": "Google Gemini",
+    "modelscope": "ModelScope",
+    "cloudflare": "Cloudflare Workers AI",
+    "openrouter": "OpenRouter",
+    "nvidia": "NVIDIA AI",
+    "anthropic": "Anthropic (Claude)",
+    "openai": "OpenAI (ChatGPT)",
+    "deepseek": "DeepSeek",
+}
+
+DEFAULT_MODELS = [
+    # 1. Groq
+    {
+        "id": "groq/llama-3.3-70b-versatile",
+        "label": "Groq — Llama 3.3 70B (Gratuit / Ultra-rapide)",
+        "provider": "groq",
+        "group": "1. Groq",
+    },
+    {
+        "id": "groq/deepseek-r1-distill-llama-70b",
+        "label": "Groq — DeepSeek R1 70B",
+        "provider": "groq",
+        "group": "1. Groq",
+    },
+    # 2. Google Gemini
+    {
+        "id": "gemini/gemini-2.5-flash",
+        "label": "Google Gemini — 2.5 Flash (Gratuit / Rapide)",
+        "provider": "gemini",
+        "group": "2. Google Gemini",
+    },
+    {
+        "id": "gemini/gemini-2.5-pro",
+        "label": "Google Gemini — 2.5 Pro",
+        "provider": "gemini",
+        "group": "2. Google Gemini",
+    },
+    # 3. ModelScope
+    {
+        "id": "modelscope/Qwen/Qwen2.5-Coder-32B-Instruct",
+        "label": "ModelScope — Qwen 2.5 Coder 32B",
+        "provider": "modelscope",
+        "group": "3. ModelScope",
+    },
+    {
+        "id": "modelscope/deepseek-ai/DeepSeek-R1",
+        "label": "ModelScope — DeepSeek R1",
+        "provider": "modelscope",
+        "group": "3. ModelScope",
+    },
+    # 4. Cloudflare Workers AI
+    {
+        "id": "cloudflare/@cf/qwen/qwen2.5-coder-32b-instruct",
+        "label": "Cloudflare Workers AI — Qwen 2.5 Coder 32B",
+        "provider": "cloudflare",
+        "group": "4. Cloudflare Workers AI",
+    },
+    {
+        "id": "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "label": "Cloudflare Workers AI — Llama 3.3 70B",
+        "provider": "cloudflare",
+        "group": "4. Cloudflare Workers AI",
+    },
+    # 5. OpenRouter
+    {
+        "id": "openrouter/deepseek/deepseek-r1:free",
+        "label": "OpenRouter — DeepSeek R1 (Gratuit)",
+        "provider": "openrouter",
+        "group": "5. OpenRouter",
+    },
+    {
+        "id": "openrouter/deepseek/deepseek-chat-v3-0324:free",
+        "label": "OpenRouter — DeepSeek V3 (Gratuit)",
+        "provider": "openrouter",
+        "group": "5. OpenRouter",
+    },
+    {
+        "id": "openrouter/qwen/qwen-2.5-coder-32b-instruct",
+        "label": "OpenRouter — Qwen 2.5 Coder 32B",
+        "provider": "openrouter",
+        "group": "5. OpenRouter",
+    },
+    # 6. NVIDIA AI
+    {
+        "id": "nvidia_nim/qwen/qwen2.5-coder-32b-instruct",
+        "label": "NVIDIA AI — Qwen 2.5 Coder 32B",
+        "provider": "nvidia",
+        "group": "6. NVIDIA AI",
+    },
+    {
+        "id": "nvidia_nim/deepseek-ai/deepseek-r1",
+        "label": "NVIDIA AI — DeepSeek R1",
+        "provider": "nvidia",
+        "group": "6. NVIDIA AI",
+    },
+    {
+        "id": "nvidia_nim/meta/llama-3.3-70b-instruct",
+        "label": "NVIDIA AI — Llama 3.3 70B",
+        "provider": "nvidia",
+        "group": "6. NVIDIA AI",
+    },
+    # Autres services compatibles
+    {
+        "id": "sonnet",
+        "label": "Claude Sonnet",
+        "provider": "anthropic",
+        "group": "Autres (Claude, ChatGPT, DeepSeek)",
+    },
+    {
+        "id": "gpt-4o",
+        "label": "ChatGPT (GPT-4o)",
+        "provider": "openai",
+        "group": "Autres (Claude, ChatGPT, DeepSeek)",
+    },
+    {
+        "id": "deepseek/deepseek-chat",
+        "label": "DeepSeek V3",
+        "provider": "deepseek",
+        "group": "Autres (Claude, ChatGPT, DeepSeek)",
+    },
+]
+
+APP_INSTALL_ROOT = Path(__file__).resolve().parents[2]
+
+IGNORED_DIRS = {
+    ".git",
+    ".boitier-code",
+    ".aider.tags.cache.v3",
+    ".aider.tags.cache.v4",
+    ".aider.studio",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    ".pytest_cache",
+    ".mypy_cache",
+}
+
+
+class _SimpleHTMLTextExtractor(html.parser.HTMLParser):
+    """Extrait le texte lisible d'une page HTML sans dépendance externe."""
+
+    def __init__(self):
+        super().__init__()
+        self._skip_depth = 0
+        self._chunks: List[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript", "svg"):
+            self._skip_depth += 1
+        elif tag in ("p", "br", "div", "li", "h1", "h2", "h3", "h4", "tr"):
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript", "svg") and self._skip_depth > 0:
+            self._skip_depth -= 1
+
+    def handle_data(self, data):
+        if self._skip_depth == 0:
+            cleaned = data.strip()
+            if cleaned:
+                self._chunks.append(cleaned + " ")
+
+    def get_text(self) -> str:
+        raw = "".join(self._chunks)
+        lines = [ln.strip() for ln in raw.splitlines()]
+        compact = "\n".join(ln for ln in lines if ln)
+        return compact[:12000]
+
+
+def translate_relative_date_fr(date_str: str) -> str:
+    """Traduit les dates relatives Git courantes en français lisible."""
+    if not date_str:
+        return ""
+    replacements = [
+        (r"(\d+)\s+seconds?\s+ago", r"il y a \1 s"),
+        (r"(\d+)\s+minutes?\s+ago", r"il y a \1 min"),
+        (r"(\d+)\s+hours?\s+ago", r"il y a \1 h"),
+        (r"(\d+)\s+days?\s+ago", r"il y a \1 j"),
+        (r"(\d+)\s+weeks?\s+ago", r"il y a \1 sem."),
+        (r"(\d+)\s+months?\s+ago", r"il y a \1 mois"),
+        (r"(\d+)\s+years?\s+ago", r"il y a \1 an(s)"),
+    ]
+    out = date_str
+    for pattern, repl in replacements:
+        out = re.sub(pattern, repl, out, flags=re.IGNORECASE)
+    return out
+
+
+def parse_unified_diff(diff_text: str, max_files: int = 15, max_lines: int = 120) -> List[Dict]:
+    """Transforme un diff Git unifié en cartes Avant/Après faciles à lire."""
+    if not diff_text or not diff_text.strip():
+        return []
+
+    files: List[Dict] = []
+    current: Optional[Dict] = None
+
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            if len(files) >= max_files:
+                break
+            parts = line.split(" b/", 1)
+            fname = parts[1].strip() if len(parts) == 2 else line[11:].strip()
+            current = {
+                "file": fname,
+                "added": 0,
+                "removed": 0,
+                "lines": [],
+                "truncated": False,
+            }
+            files.append(current)
+            continue
+
+        if current is None:
+            continue
+
+        if line.startswith(("index ", "--- ", "+++ ", "new file mode", "deleted file mode")):
+            continue
+
+        if line.startswith("@@"):
+            if len(current["lines"]) < max_lines:
+                current["lines"].append({"type": "sep", "text": "⋯"})
+            continue
+
+        if len(current["lines"]) >= max_lines:
+            current["truncated"] = True
+            continue
+
+        if line.startswith("+"):
+            current["added"] += 1
+            current["lines"].append({"type": "add", "text": line})
+        elif line.startswith("-"):
+            current["removed"] += 1
+            current["lines"].append({"type": "del", "text": line})
+        else:
+            current["lines"].append({"type": "ctx", "text": line})
+
+    return [f for f in files if f["lines"] or f["added"] or f["removed"]]
+
+
+def mask_key(value: str) -> str:
+    if not value:
+        return ""
+    if len(value) <= 6:
+        return "••••••••"
+    return "••••••••" + value[-4:]
+
+
+class AiderStudioBridge:
+    """Pont applicatif de l'espace de travail BOITIER-CODE."""
+
+    def __init__(
+        self,
+        root: Optional[str] = None,
+        settings_path: Optional[Path] = None,
+    ):
+        self.lock = threading.Lock()
+        self.git_available = shutil.which("git") is not None
+        self.root = self._detect_root(root)
+        self.settings_path = (
+            Path(settings_path)
+            if settings_path is not None
+            else Path.home() / ".boitier-code" / "settings.json"
+        )
+        self.settings = self._load_settings()
+        self._apply_env_keys()
+
+        raw_mode = self.settings.get("mode", "code")
+        self.mode = "ask" if raw_mode == "ask" else "code"
+        self.model_name = self.settings.get("model", "groq/llama-3.3-70b-versatile")
+        self.theme = self.settings.get("theme", "light")
+        self.font = self.settings.get("font", "inter")
+        self.chat_language = self.settings.get("chat_language", "fr")
+        self.auto_fallback = bool(self.settings.get("auto_fallback", True))
+        self.deep_planning = self.settings.get("deep_planning", "auto")
+
+        self.editable_files: set[str] = set()
+        self.readonly_files: set[str] = set()
+        self.session_commits: set[str] = set()
+        self.web_snippets: List[Dict[str, str]] = []
+        self.total_cost: float = 0.0
+        self.last_message_cost: float = 0.0
+
+        self._coder = None
+        self._coder_edit_format: Optional[str] = None
+        self._saved_done_messages: List[Dict] = []
+        self._coder_io = None
+        self._engine_error: Optional[str] = None
+        self._github_account_cache: Optional[Dict] = None
+        self._record_recent_project(self.root)
+
+        self.messages: List[Dict] = [self._welcome_message()]
+
+    def _detect_root(self, explicit_root: Optional[str]) -> Path:
+        base = Path(explicit_root).resolve() if explicit_root else Path.cwd().resolve()
+        if self.git_available:
+            try:
+                out = subprocess.check_output(
+                    ["git", "rev-parse", "--show-toplevel"],
+                    cwd=str(base),
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                ).strip()
+                if out:
+                    return Path(out).resolve()
+            except Exception:
+                pass
+        return base
+
+    def _display_project_name(self, folder: Optional[Path] = None) -> str:
+        target = (folder or self.root).resolve()
+        if target == APP_INSTALL_ROOT:
+            return "BOITIER-CODE"
+        return target.name
+
+    def _welcome_message(self) -> Dict:
+        files_count = len(self.list_project_files())
+        proj = self._display_project_name()
+        return {
+            "role": "assistant",
+            "content": (
+                f"Bienvenue sur **BOITIER-CODE**. Votre projet « {proj} » est prêt "
+                f"({files_count} fichiers détectés).\n"
+                "Sélectionnez à gauche les fichiers concernés, puis décrivez simplement "
+                "en français ce que vous souhaitez créer ou modifier."
+            ),
+        }
+
+    def _load_settings(self) -> Dict:
+        if self.settings_path.exists():
+            try:
+                return json.loads(self.settings_path.read_text(encoding="utf-8"))
+            except Exception:
+                return {}
+        return {}
+
+    def _save_settings(self) -> None:
+        try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                "mode": self.mode,
+                "model": self.model_name,
+                "theme": self.theme,
+                "font": self.font,
+                "chat_language": self.chat_language,
+                "auto_fallback": self.auto_fallback,
+                "deep_planning": self.deep_planning,
+                "api_keys": self.settings.get("api_keys", {}),
+                "github_token": self.settings.get("github_token", ""),
+                "recent_projects": self.settings.get("recent_projects", []),
+            }
+            self.settings_path.write_text(
+                json.dumps(data, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            if os.name != "nt":
+                os.chmod(self.settings_path, 0o600)
+        except Exception:
+            pass
+
+    def _get_github_token(self) -> str:
+        return str(
+            os.environ.get("BOITIER_GITHUB_TOKEN") or self.settings.get("github_token", "")
+        ).strip()
+
+    def _record_recent_project(self, folder: Path) -> None:
+        raw_list = self.settings.get("recent_projects", [])
+        existing = [str(p) for p in raw_list if isinstance(p, str)]
+        cur = str(folder.resolve())
+        updated = [cur] + [p for p in existing if p != cur]
+        self.settings["recent_projects"] = updated[:10]
+        self._save_settings()
+
+    def _apply_env_keys(self) -> None:
+        keys = self.settings.get("api_keys", {})
+        if isinstance(keys, dict):
+            for provider, env_var in PROVIDER_ENV_MAP.items():
+                val = keys.get(provider, "").strip()
+                if val:
+                    os.environ[env_var] = val
+
+    def has_any_api_key(self) -> bool:
+        return any(
+            bool(os.environ.get(env_var))
+            for prov, env_var in PROVIDER_ENV_MAP.items()
+            if prov not in NON_SECRET_PROVIDER_FIELDS
+        )
+
+    def _provider_for_model(self, model_name: str) -> Optional[str]:
+        for item in DEFAULT_MODELS:
+            if item["id"] == model_name:
+                return item["provider"]
+        prefix = model_name.split("/", 1)[0] if "/" in model_name else ""
+        prefix_map = {
+            "groq": "groq",
+            "gemini": "gemini",
+            "modelscope": "modelscope",
+            "cloudflare": "cloudflare",
+            "openrouter": "openrouter",
+            "nvidia_nim": "nvidia",
+            "deepseek": "deepseek",
+            "openai": "openai",
+            "anthropic": "anthropic",
+        }
+        if prefix in prefix_map:
+            return prefix_map[prefix]
+        if model_name.startswith(("claude", "sonnet", "haiku", "opus")):
+            return "anthropic"
+        if model_name.startswith(("gpt-", "o1", "o3")):
+            return "openai"
+        return None
+
+    def _has_key_for_provider(self, provider: Optional[str]) -> bool:
+        if not provider:
+            return self.has_any_api_key()
+        env_var = PROVIDER_ENV_MAP.get(provider)
+        if not env_var:
+            return True
+        return bool(os.environ.get(env_var))
+
+    def _is_provider_ready(self, provider: Optional[str]) -> bool:
+        if not self._has_key_for_provider(provider):
+            return False
+        if provider == "cloudflare" and not os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
+            return False
+        return True
+
+    def _get_fallback_models(self, exclude_model: str = "") -> List[Dict]:
+        cur_prov = self._provider_for_model(exclude_model) if exclude_model else None
+        seen_providers = {cur_prov} if cur_prov else set()
+        candidates: List[Dict] = []
+        for item in DEFAULT_MODELS:
+            prov = item["provider"]
+            if prov in seen_providers or item["id"] == exclude_model:
+                continue
+            if self._is_provider_ready(prov):
+                seen_providers.add(prov)
+                candidates.append(item)
+        return candidates
+
+    def check_aider_engine_installed(self) -> bool:
+        try:
+            import litellm  # noqa: F401
+            from aider.coders import Coder  # noqa: F401
+
+            return True
+        except Exception as exc:
+            self._engine_error = str(exc)
+            return False
+
+    def resolve_safe_path(self, rel_path: str) -> Optional[Path]:
+        if not rel_path or "\x00" in rel_path:
+            return None
+        candidate = Path(rel_path)
+        if candidate.is_absolute():
+            return None
+        resolved = (self.root / candidate).resolve()
+        if not resolved.is_relative_to(self.root):
+            return None
+        rel_parts = resolved.relative_to(self.root).parts
+        if not rel_parts:
+            return None
+        if rel_parts[0] == ".git" or resolved.name.startswith(".env"):
+            return None
+        return resolved
+
+    def is_git_repo(self) -> bool:
+        if not self.git_available:
+            return False
+        try:
+            subprocess.check_output(
+                ["git", "rev-parse", "--is-inside-work-tree"],
+                cwd=str(self.root),
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            return True
+        except Exception:
+            return False
+
+    def get_current_branch(self) -> str:
+        if not self.is_git_repo():
+            return ""
+        try:
+            return subprocess.check_output(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                cwd=str(self.root),
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+        except Exception:
+            return ""
+
+    def list_project_files(self, limit: int = 400) -> List[str]:
+        files: List[str] = []
+        if self.is_git_repo():
+            try:
+                out = subprocess.check_output(
+                    ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+                    cwd=str(self.root),
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                )
+                for line in out.splitlines():
+                    clean = line.strip()
+                    if not clean:
+                        continue
+                    top = clean.split("/", 1)[0]
+                    if top in IGNORED_DIRS or clean.startswith(".env"):
+                        continue
+                    files.append(clean)
+            except Exception:
+                files = []
+
+        if not files:
+            for dirpath, dirnames, filenames in os.walk(self.root):
+                dirnames[:] = [
+                    d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".aider")
+                ]
+                for fn in filenames:
+                    if fn.startswith(".env") or fn.endswith(".pyc"):
+                        continue
+                    full = Path(dirpath) / fn
+                    rel = full.relative_to(self.root).as_posix()
+                    files.append(rel)
+                    if len(files) >= limit:
+                        break
+                if len(files) >= limit:
+                    break
+
+        unique_sorted = sorted(set(files))
+        # Place les fichiers déjà actifs tout en haut pour les retrouver immédiatement
+        active_set = self.editable_files | self.readonly_files
+        active = [f for f in unique_sorted if f in active_set]
+        inactive = [f for f in unique_sorted if f not in active_set]
+        return (active + inactive)[:limit]
+
+    def get_diff_summary(self) -> Dict:
+        if not self.is_git_repo():
+            return {"source": "none", "label": "Aucun dépôt Git détecté", "files": []}
+
+        try:
+            working_diff = subprocess.check_output(
+                ["git", "diff", "HEAD", "--unified=3"],
+                cwd=str(self.root),
+                stderr=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+            )
+            if working_diff.strip():
+                return {
+                    "source": "working",
+                    "label": "Modifications actuelles non encore sauvegardées",
+                    "files": parse_unified_diff(working_diff),
+                }
+
+            last_commit_diff = subprocess.check_output(
+                ["git", "show", "--format=", "--unified=3", "HEAD"],
+                cwd=str(self.root),
+                stderr=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+            )
+            return {
+                "source": "head",
+                "label": "Dernière sauvegarde enregistrée dans le projet",
+                "files": parse_unified_diff(last_commit_diff),
+            }
+        except Exception:
+            return {"source": "none", "label": "Aucun changement récent", "files": []}
+
+    def get_recent_commits(self, count: int = 12) -> List[Dict]:
+        if not self.is_git_repo():
+            return []
+        try:
+            fmt = "%H%x1f%h%x1f%an%x1f%ar%x1f%s"
+            out = subprocess.check_output(
+                ["git", "log", f"-n{count}", f"--pretty=format:{fmt}"],
+                cwd=str(self.root),
+                stderr=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+            )
+            commits = []
+            for idx, line in enumerate(out.splitlines()):
+                parts = line.split("\x1f")
+                if len(parts) != 5:
+                    continue
+                full_hash, short_hash, author, rel_date, subject = parts
+                clean_author = re.sub(r"\s*\(aider\)\s*", "", author, flags=re.IGNORECASE).strip()
+                clean_subject = re.sub(r"^aider:\s*", "", subject, flags=re.IGNORECASE).strip()
+                can_undo = idx == 0 and full_hash in self.session_commits
+                commits.append(
+                    {
+                        "hash": full_hash,
+                        "short_hash": short_hash,
+                        "author": clean_author or "Utilisateur",
+                        "date": translate_relative_date_fr(rel_date),
+                        "message": clean_subject or "Sauvegarde",
+                        "can_undo": can_undo,
+                    }
+                )
+            return commits
+        except Exception:
+            return []
+
+    def read_file_preview(self, rel_path: str) -> Dict:
+        safe = self.resolve_safe_path(rel_path)
+        if not safe or not safe.is_file():
+            return {"ok": False, "error": "Fichier introuvable ou protégé."}
+        try:
+            size = safe.stat().st_size
+            if size > 250_000:
+                text = safe.read_text(encoding="utf-8", errors="replace")[:250_000]
+                truncated = True
+            else:
+                text = safe.read_text(encoding="utf-8", errors="replace")
+                truncated = False
+            return {
+                "ok": True,
+                "path": rel_path,
+                "content": text,
+                "truncated": truncated,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": f"Impossible de lire ce fichier : {exc}"}
+
+    def toggle_file(self, rel_path: str, status: str) -> Dict:
+        safe = self.resolve_safe_path(rel_path)
+        if not safe or not safe.exists():
+            return {"ok": False, "error": "Fichier introuvable."}
+
+        norm_rel = safe.relative_to(self.root).as_posix()
+        self.editable_files.discard(norm_rel)
+        self.readonly_files.discard(norm_rel)
+
+        if status == "editable":
+            self.editable_files.add(norm_rel)
+        elif status == "readonly":
+            self.readonly_files.add(norm_rel)
+
+        if self._coder is not None:
+            self._sync_files_to_coder()
+
+        return {"ok": True, "path": norm_rel, "status": status}
+
+    def _stash_coder_history(self) -> None:
+        if self._coder is not None:
+            done = getattr(self._coder, "done_messages", None)
+            if isinstance(done, list) and done:
+                self._saved_done_messages = list(done)
+        self._coder = None
+        self._coder_edit_format = None
+
+    def set_mode(self, mode: str) -> Dict:
+        if mode not in ("code", "ask", "architect"):
+            return {"ok": False, "error": "Mode inconnu."}
+        normalized = "ask" if mode == "ask" else "code"
+        self.mode = normalized
+        self.settings["mode"] = normalized
+        self._save_settings()
+        self._stash_coder_history()
+        return {"ok": True, "mode": normalized}
+
+    def set_model(self, model_name: str) -> Dict:
+        clean = model_name.strip()
+        if not clean:
+            return {"ok": False, "error": "Nom de modèle vide."}
+        self.model_name = clean
+        self.settings["model"] = clean
+        self._save_settings()
+        self._stash_coder_history()
+        return {"ok": True, "model": clean}
+
+    def update_preferences(self, payload: Dict) -> Dict:
+        if payload.get("theme") in ("dark", "light"):
+            self.theme = payload["theme"]
+            self.settings["theme"] = self.theme
+
+        if payload.get("font") in ("inter", "georgia", "sans", "serif"):
+            self.font = payload["font"]
+            self.settings["font"] = self.font
+
+        if payload.get("chat_language") in ("fr", "en"):
+            self.chat_language = payload["chat_language"]
+            self.settings["chat_language"] = self.chat_language
+
+        if "auto_fallback" in payload:
+            self.auto_fallback = bool(payload["auto_fallback"])
+            self.settings["auto_fallback"] = self.auto_fallback
+
+        if payload.get("deep_planning") in ("auto", "always", "fast"):
+            self.deep_planning = payload["deep_planning"]
+            self.settings["deep_planning"] = self.deep_planning
+
+        if payload.get("model"):
+            self.model_name = str(payload["model"]).strip()
+            self.settings["model"] = self.model_name
+
+        api_keys = payload.get("api_keys")
+        if isinstance(api_keys, dict):
+            stored = dict(self.settings.get("api_keys", {}))
+            for provider, env_var in PROVIDER_ENV_MAP.items():
+                if provider in api_keys:
+                    new_val = str(api_keys[provider]).strip()
+                    if new_val and not new_val.startswith("••••"):
+                        stored[provider] = new_val
+                        os.environ[env_var] = new_val
+                    elif new_val == "":
+                        stored.pop(provider, None)
+                        os.environ.pop(env_var, None)
+            self.settings["api_keys"] = stored
+
+        # Si le modèle actuel n'a pas de clé, bascule automatiquement sur le 1er service configuré
+        cur_prov = self._provider_for_model(self.model_name)
+        if not self._has_key_for_provider(cur_prov):
+            for item in DEFAULT_MODELS:
+                if self._has_key_for_provider(item["provider"]):
+                    self.model_name = item["id"]
+                    self.settings["model"] = self.model_name
+                    break
+
+        self._save_settings()
+        self._stash_coder_history()
+        return {"ok": True}
+
+    def clear_chat(self) -> Dict:
+        if self._coder is not None:
+            self._coder.done_messages = []
+            self._coder.cur_messages = []
+        self._saved_done_messages = []
+        self.web_snippets = []
+        self.messages = [
+            {
+                "role": "assistant",
+                "content": (
+                    "Discussion remise à zéro ! Vos fichiers et sauvegardes sont intacts. "
+                    "Que souhaitez-vous faire maintenant ?"
+                ),
+            }
+        ]
+        return {"ok": True}
+
+    def add_web_page(self, url: str) -> Dict:
+        clean_url = (url or "").strip()
+        if not clean_url.startswith(("http://", "https://")):
+            return {
+                "ok": False,
+                "error": "Veuillez entrer une adresse commençant par https:// ou http://",
+            }
+
+        content = ""
+        try:
+            from aider.scrape import Scraper, has_playwright
+
+            scraper = Scraper(print_error=lambda _m: None, playwright_available=has_playwright())
+            content = scraper.scrape(clean_url) or ""
+        except Exception:
+            try:
+                req = urllib.request.Request(
+                    clean_url,
+                    headers={"User-Agent": "BOITIER-CODE/1.0"},
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                parser = _SimpleHTMLTextExtractor()
+                parser.feed(raw)
+                content = parser.get_text()
+            except Exception as exc:
+                return {"ok": False, "error": f"Impossible de lire cette page web : {exc}"}
+
+        if not content.strip():
+            return {"ok": False, "error": "Aucun texte lisible trouvé sur cette page."}
+
+        self.web_snippets.append({"url": clean_url, "content": content[:10000]})
+        info_msg = f"Page web importée dans la discussion : {clean_url}"
+        self.messages.append({"role": "info", "content": info_msg})
+        return {"ok": True, "message": info_msg}
+
+    def add_image_upload(self, filename: str, data_url: str) -> Dict:
+        if not filename or not data_url or "," not in data_url:
+            return {"ok": False, "error": "Image invalide."}
+
+        safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(filename).name)
+        ext = Path(safe_name).suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+            return {"ok": False, "error": "Formats acceptés : PNG, JPG, WEBP ou GIF."}
+
+        try:
+            encoded = data_url.split(",", 1)[1]
+            binary = base64.b64decode(encoded)
+            if len(binary) > 8 * 1024 * 1024:
+                return {"ok": False, "error": "L'image dépasse la limite de 8 Mo."}
+
+            upload_dir = self.root / ".boitier-code" / "uploads"
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            dest = upload_dir / safe_name
+            dest.write_bytes(binary)
+            rel = dest.relative_to(self.root).as_posix()
+            self.readonly_files.add(rel)
+            if self._coder is not None:
+                self._sync_files_to_coder()
+
+            info_msg = f"Image jointe à la discussion : {safe_name}"
+            self.messages.append({"role": "info", "content": info_msg})
+            return {"ok": True, "path": rel, "message": info_msg}
+        except Exception as exc:
+            return {"ok": False, "error": f"Erreur lors de l'enregistrement de l'image : {exc}"}
+
+    def run_verification(self) -> Dict:
+        errors: List[str] = []
+        checked = 0
+
+        targets = list(self.editable_files) or self.list_project_files(limit=40)
+        for rel in targets:
+            safe = self.resolve_safe_path(rel)
+            if not safe or not safe.is_file():
+                continue
+            if safe.suffix == ".py":
+                checked += 1
+                try:
+                    py_compile.compile(str(safe), doraise=True)
+                except py_compile.PyCompileError as exc:
+                    errors.append(f"{rel} : {exc.msg}")
+
+        if errors:
+            summary = "Anomalies détectées lors de la vérification :\n" + "\n".join(errors[:8])
+            self.messages.append({"role": "info", "content": summary})
+            return {"ok": True, "has_errors": True, "report": summary}
+
+        msg = (
+            f"Vérification terminée ({checked} fichier(s) Python inspecté(s)) : "
+            "aucune erreur de syntaxe détectée."
+        )
+        self.messages.append({"role": "info", "content": msg})
+        return {"ok": True, "has_errors": False, "report": msg}
+
+    def undo_last_commit(self, commit_hash: Optional[str] = None) -> Dict:
+        if not self.is_git_repo():
+            return {"ok": False, "error": "Aucun dépôt Git actif."}
+
+        commits = self.get_recent_commits(count=2)
+        if not commits:
+            return {"ok": False, "error": "Aucune sauvegarde à annuler."}
+
+        latest = commits[0]
+        target = commit_hash or latest["hash"]
+
+        if target != latest["hash"] and not latest["hash"].startswith(target):
+            return {
+                "ok": False,
+                "error": "Seule la toute dernière modification peut être annulée directement.",
+            }
+
+        if latest["hash"] not in self.session_commits:
+            return {
+                "ok": False,
+                "error": (
+                    "Par sécurité, seules les modifications créées pendant cette session "
+                    "peuvent être annulées en un clic."
+                ),
+            }
+
+        try:
+            if self._coder is not None and getattr(
+                self._coder, "last_aider_commit_hash", None
+            ) == latest["hash"]:
+                self._coder.commands.cmd_undo(None)
+            else:
+                subprocess.check_call(
+                    ["git", "reset", "--hard", "HEAD~1"],
+                    cwd=str(self.root),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            self.session_commits.discard(latest["hash"])
+            msg = f"La modification « {latest['message']} » a bien été annulée."
+            self.messages.append({"role": "info", "content": msg})
+            return {"ok": True, "message": msg}
+        except Exception as exc:
+            return {"ok": False, "error": f"Impossible d'annuler cette étape : {exc}"}
+
+    def _choose_edit_format(self, prompt: str = "") -> Optional[str]:
+        if self.mode == "ask":
+            return "ask"
+        if self.deep_planning == "always":
+            return "architect"
+        if self.deep_planning == "fast":
+            return None
+        # Mode automatique : active la planification Architecte sur les chantiers complexes
+        low = (prompt or "").lower()
+        complex_markers = (
+            "architecture",
+            "complet",
+            "complète",
+            "plusieurs pages",
+            "réorganise",
+            "refonte",
+            "construis une application",
+            "crée une application",
+        )
+        if len(prompt) >= 220 or len(self.editable_files) >= 3:
+            return "architect"
+        if any(marker in low for marker in complex_markers):
+            return "architect"
+        return None
+
+    def _ensure_coder(self, target_edit_format: Optional[str] = None):
+        if self._coder is not None and self._coder_edit_format == target_edit_format:
+            self._sync_files_to_coder()
+            return self._coder
+        if self._coder is not None:
+            self._stash_coder_history()
+
+        from aider import models
+        from aider.coders import Coder
+        from aider.io import InputOutput
+        from aider.repo import GitRepo
+
+        class StudioCaptureIO(InputOutput):
+            def __init__(self):
+                super().__init__(pretty=False, yes=True, fancy_input=False)
+                self.captured_notices: List[str] = []
+                self.captured_errors: List[str] = []
+
+            def tool_output(self, *messages, log_only=False, bold=False):
+                if not log_only and messages:
+                    text = " ".join(str(m) for m in messages if m is not None).strip()
+                    if text:
+                        self.captured_notices.append(text)
+
+            def tool_warning(self, message="", strip=True):
+                if message:
+                    self.captured_notices.append(f"Attention : {message}")
+
+            def tool_error(self, message="", strip=True):
+                if message:
+                    clean_err = str(message).strip()
+                    self.captured_errors.append(clean_err)
+                    self.captured_notices.append(f"Erreur : {clean_err}")
+
+            def offer_url(self, *args, **kwargs):
+                return False
+
+            def confirm_ask(
+                self,
+                question,
+                default="y",
+                subject=None,
+                explicit_yes_required=False,
+                group=None,
+                allow_never=False,
+            ):
+                if explicit_yes_required:
+                    return False
+                return True
+
+        io = StudioCaptureIO()
+        is_modelscope = self.model_name.startswith("modelscope/")
+        if is_modelscope:
+            actual_name = "openai/" + self.model_name[len("modelscope/") :]
+            main_model = models.Model(actual_name, weak_model=actual_name)
+            ms_params = {
+                "api_base": "https://api-inference.modelscope.cn/v1",
+                "api_key": os.environ.get("MODELSCOPE_API_KEY", ""),
+            }
+            main_model.extra_params = {**(main_model.extra_params or {}), **ms_params}
+            if main_model.weak_model and main_model.weak_model is not main_model:
+                main_model.weak_model.extra_params = {
+                    **(main_model.weak_model.extra_params or {}),
+                    **ms_params,
+                }
+        elif self.model_name.startswith(("nvidia_nim/", "cloudflare/")):
+            main_model = models.Model(self.model_name, weak_model=self.model_name)
+        else:
+            main_model = models.Model(self.model_name)
+
+        repo = None
+        if self.is_git_repo():
+            try:
+                repo = GitRepo(
+                    io,
+                    [],
+                    str(self.root),
+                    models=main_model.commit_message_models(),
+                    attribute_author=False,
+                    attribute_committer=False,
+                    attribute_commit_message_author=False,
+                    attribute_commit_message_committer=False,
+                    attribute_co_authored_by=False,
+                )
+            except Exception:
+                repo = None
+
+        fnames = [str(self.root / f) for f in sorted(self.editable_files)]
+        ro_fnames = [str(self.root / f) for f in sorted(self.readonly_files)]
+
+        coder = Coder.create(
+            main_model=main_model,
+            edit_format=target_edit_format,
+            io=io,
+            repo=repo,
+            fnames=fnames,
+            read_only_fnames=ro_fnames,
+            auto_commits=True,
+            stream=False,
+            suggest_shell_commands=False,
+            chat_language=self.chat_language,
+            detect_urls=False,
+            auto_accept_architect=True,
+        )
+        if self._saved_done_messages:
+            coder.done_messages = list(self._saved_done_messages)
+        self._coder = coder
+        self._coder_edit_format = target_edit_format
+        self._coder_io = io
+        return coder
+
+    def _sync_files_to_coder(self) -> None:
+        if self._coder is None:
+            return
+        self._coder.abs_fnames = {
+            str((self.root / rel).resolve())
+            for rel in self.editable_files
+            if (self.root / rel).exists()
+        }
+        self._coder.abs_read_only_fnames = {
+            str((self.root / rel).resolve())
+            for rel in self.readonly_files
+            if (self.root / rel).exists()
+        }
+
+    def send_chat_message(self, user_text: str) -> Dict:
+        prompt = (user_text or "").strip()
+        if not prompt:
+            return {"ok": False, "error": "Veuillez écrire un message."}
+
+        with self.lock:
+            self.messages.append({"role": "user", "content": prompt})
+
+            if not self.has_any_api_key():
+                guide = (
+                    "Pour que je puisse analyser et modifier vos fichiers avec l'IA, "
+                    "veuillez configurer une clé d'accès :\n\n"
+                    "1. Cliquez sur le bouton **Réglages** en haut à droite.\n"
+                    "2. Collez la clé du service de votre choix (**Groq**, **Google Gemini**, "
+                    "**ModelScope**, **Cloudflare Workers AI**, **OpenRouter** ou "
+                    "**NVIDIA AI**), puis cliquez sur **Enregistrer**.\n\n"
+                    "Renouvelez ensuite votre message pour lancer le traitement."
+                )
+                reply_msg = {
+                    "role": "assistant",
+                    "content": guide,
+                    "needs_setup": "api_key",
+                }
+                self.messages.append(reply_msg)
+                return {"ok": True, "reply": reply_msg}
+
+            selected_prov = self._provider_for_model(self.model_name)
+            if selected_prov and not self._has_key_for_provider(selected_prov):
+                prov_label = PROVIDER_LABELS.get(selected_prov, selected_prov)
+                msg_missing = (
+                    f"Vous avez sélectionné un modèle **{prov_label}**, mais aucune clé "
+                    f"**{prov_label}** n'est encore enregistrée.\n\n"
+                    "Cliquez sur **Réglages** pour ajouter cette clé, ou choisissez dans le "
+                    "menu supérieur un service déjà configuré."
+                )
+                reply_msg = {
+                    "role": "assistant",
+                    "content": msg_missing,
+                    "needs_setup": "api_key",
+                }
+                self.messages.append(reply_msg)
+                return {"ok": True, "reply": reply_msg}
+
+            if selected_prov == "cloudflare" and not os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
+                msg_cf = (
+                    "Votre clé **Cloudflare Workers AI** est enregistrée, mais il manque votre "
+                    "**Identifiant de compte Cloudflare (Account ID)**.\n\n"
+                    "Cliquez sur **Réglages** pour le renseigner à côté de la clé Cloudflare."
+                )
+                reply_msg = {
+                    "role": "assistant",
+                    "content": msg_cf,
+                    "needs_setup": "api_key",
+                }
+                self.messages.append(reply_msg)
+                return {"ok": True, "reply": reply_msg}
+
+            if not self.check_aider_engine_installed():
+                guide = (
+                    "Votre clé d'accès est bien enregistrée ! Pour activer le moteur complet "
+                    "de **BOITIER-CODE** sur cet ordinateur, installez une seule fois ses "
+                    "composants en lançant dans un terminal :\n\n"
+                    "`pip install -e .`\n\n"
+                    "En attendant, vous pouvez déjà explorer tous vos fichiers, vos sauvegardes "
+                    "et les comparaisons Avant/Après !"
+                )
+                reply_msg = {
+                    "role": "assistant",
+                    "content": guide,
+                    "needs_setup": "install",
+                }
+                self.messages.append(reply_msg)
+                return {"ok": True, "reply": reply_msg}
+
+            try:
+                from aider.coders import base_coder
+
+                full_prompt = prompt
+                if self.web_snippets:
+                    extra = "\n\n".join(
+                        f"Contenu de {item['url']} :\n{item['content']}"
+                        for item in self.web_snippets
+                    )
+                    full_prompt = f"{extra}\n\nDemande : {prompt}"
+                    self.web_snippets = []
+
+                fallbacks = (
+                    self._get_fallback_models(self.model_name) if self.auto_fallback else []
+                )
+                orig_timeout = getattr(base_coder, "RETRY_TIMEOUT", 60)
+                if fallbacks:
+                    base_coder.RETRY_TIMEOUT = 2
+
+                chosen_fmt = self._choose_edit_format(prompt)
+
+                try:
+                    coder = self._ensure_coder(chosen_fmt)
+                    if self._coder_io is not None:
+                        self._coder_io.captured_notices.clear()
+                        self._coder_io.captured_errors.clear()
+
+                    prev_commit = getattr(coder, "last_aider_commit_hash", None)
+                    prev_cost = float(getattr(coder, "total_cost", 0.0) or 0.0)
+
+                    reply_text = coder.run(with_message=full_prompt) or ""
+                    had_err = bool(self._coder_io and self._coder_io.captured_errors)
+
+                    fallback_note = ""
+                    if not reply_text.strip() and had_err and fallbacks:
+                        for candidate in fallbacks:
+                            self.model_name = candidate["id"]
+                            self.settings["model"] = self.model_name
+                            self._save_settings()
+                            self._stash_coder_history()
+                            coder = self._ensure_coder(chosen_fmt)
+                            if self._coder_io is not None:
+                                self._coder_io.captured_notices.clear()
+                                self._coder_io.captured_errors.clear()
+                            prev_cost = float(getattr(coder, "total_cost", 0.0) or 0.0)
+                            reply_text = coder.run(with_message=full_prompt) or ""
+                            if reply_text.strip() or not (
+                                self._coder_io and self._coder_io.captured_errors
+                            ):
+                                fallback_note = (
+                                    f"*Relais automatique activé vers **{candidate['label']}** "
+                                    "(le service précédent était momentanément saturé).*\n\n"
+                                )
+                                break
+                finally:
+                    base_coder.RETRY_TIMEOUT = orig_timeout
+
+                if not reply_text.strip() and self._coder_io and self._coder_io.captured_notices:
+                    reply_text = "\n".join(self._coder_io.captured_notices[-4:])
+                if fallback_note and reply_text:
+                    reply_text = fallback_note + reply_text
+
+                new_total = float(getattr(coder, "total_cost", 0.0) or 0.0)
+                self.last_message_cost = max(0.0, new_total - prev_cost)
+                self.total_cost = new_total
+
+                # Synchronise dans la liste gauche tout nouveau fichier créé par l'assistant
+                for abs_f in getattr(coder, "abs_fnames", set()) or set():
+                    p_abs = Path(abs_f).resolve()
+                    if p_abs.exists() and p_abs.is_relative_to(self.root):
+                        self.editable_files.add(p_abs.relative_to(self.root).as_posix())
+
+                edited = sorted(getattr(coder, "aider_edited_files", None) or [])
+                new_commit = getattr(coder, "last_aider_commit_hash", None)
+                commit_info = None
+                if new_commit and new_commit != prev_commit:
+                    self.session_commits.add(new_commit)
+                    commit_info = {
+                        "hash": new_commit,
+                        "short_hash": new_commit[:7],
+                        "message": getattr(coder, "last_aider_commit_message", "") or "Sauvegarde",
+                    }
+
+                reply_msg = {
+                    "role": "assistant",
+                    "content": reply_text or "Opération terminée.",
+                    "edited_files": edited,
+                    "commit": commit_info,
+                }
+                self.messages.append(reply_msg)
+                return {"ok": True, "reply": reply_msg}
+            except Exception as exc:
+                err_reply = {
+                    "role": "assistant",
+                    "content": (
+                    "Une erreur est survenue lors de la communication avec l'IA : "
+                    f"{exc}\n\n"
+                    "Vérifiez votre clé d'accès ou le modèle choisi dans **Réglages**."
+                    ),
+                }
+                self.messages.append(err_reply)
+                return {"ok": True, "reply": err_reply}
+
+    def get_github_summary(self) -> Dict:
+        is_repo = self.is_git_repo()
+        branch = self.get_current_branch() if is_repo else ""
+        remote_info = parse_github_remote("")
+        unsaved_files = 0
+        ahead = 0
+        behind = 0
+        has_upstream = False
+
+        if is_repo:
+            ok_rem, out_rem, _ = run_git_command(
+                ["remote", "get-url", "origin"],
+                cwd=self.root,
+                timeout=4,
+            )
+            if ok_rem and out_rem.strip():
+                remote_info = parse_github_remote(out_rem.strip())
+                if self.root.resolve() == APP_INSTALL_ROOT and remote_info.get("slug"):
+                    remote_info["display_slug"] = re.sub(
+                        r"/aider$",
+                        "/BOITIER-CODE",
+                        remote_info["slug"],
+                        flags=re.IGNORECASE,
+                    )
+
+            ok_st, out_st, _ = run_git_command(
+                ["status", "--porcelain"],
+                cwd=self.root,
+                timeout=5,
+            )
+            if ok_st:
+                for line in out_st.splitlines():
+                    if len(line) > 3:
+                        rel = line[3:].strip().strip('"')
+                        top = rel.split("/", 1)[0]
+                        if top not in IGNORED_DIRS and not rel.startswith(".env"):
+                            unsaved_files += 1
+
+            ok_ab, out_ab, _ = run_git_command(
+                ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],
+                cwd=self.root,
+                timeout=4,
+            )
+            if ok_ab and out_ab.strip():
+                has_upstream = True
+                parts = out_ab.strip().split()
+                if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                    behind = int(parts[0])
+                    ahead = int(parts[1])
+
+        token = self._get_github_token()
+        recent_items = []
+        for p_str in self.settings.get("recent_projects", []):
+            p_obj = Path(p_str)
+            if p_obj.is_dir():
+                recent_items.append(
+                    {
+                        "name": self._display_project_name(p_obj),
+                        "path": str(p_obj),
+                        "active": p_obj.resolve() == self.root.resolve(),
+                    }
+                )
+
+        return {
+            "is_git_repo": is_repo,
+            "branch": branch,
+            "remote": remote_info,
+            "unsaved_files": unsaved_files,
+            "ahead": ahead,
+            "behind": behind,
+            "has_upstream": has_upstream,
+            "token_configured": bool(token),
+            "token_masked": mask_key(token),
+            "account": self._github_account_cache
+            or {"connected": False, "login": "", "name": "", "html_url": "", "source": "none"},
+            "projects_dir": str((Path.home() / "Projets_BOITIER-CODE").resolve()),
+            "recent_projects": recent_items,
+        }
+
+    def get_github_account_and_repos(self) -> Dict:
+        token = self._get_github_token()
+        account = verify_github_account(token)
+        self._github_account_cache = account
+        repos_res = fetch_user_github_repos(token)
+        return {
+            "ok": True,
+            "account": account,
+            "repos": repos_res.get("repos", []),
+            "repos_error": repos_res.get("error", ""),
+        }
+
+    def connect_github_account(self, token_input: str) -> Dict:
+        clean = (token_input or "").strip()
+        if clean == "":
+            self.settings["github_token"] = ""
+            self._github_account_cache = None
+            self._save_settings()
+            return {"ok": True, "message": "Clé personnelle GitHub retirée de cet ordinateur."}
+
+        if clean.startswith("••••"):
+            clean = self._get_github_token()
+
+        info = verify_github_account(clean)
+        if not info.get("connected"):
+            return {
+                "ok": False,
+                "error": info.get("error") or "Impossible de vérifier cette clé sur GitHub.",
+            }
+
+        self.settings["github_token"] = clean
+        self._github_account_cache = info
+        self._save_settings()
+        repos_res = fetch_user_github_repos(clean)
+        login = info.get("login", "")
+        return {
+            "ok": True,
+            "account": info,
+            "repos": repos_res.get("repos", []),
+            "message": f"Compte GitHub @{login} connecté avec succès !",
+        }
+
+    def save_local_checkpoint(self, message: str = "") -> Dict:
+        if not self.git_available:
+            return {"ok": False, "error": "Git n'est pas installé sur cet ordinateur."}
+
+        with self.lock:
+            if not self.is_git_repo():
+                ok_init, _, err_init = run_git_command(["init"], cwd=self.root, timeout=10)
+                if not ok_init:
+                    return {"ok": False, "error": friendly_git_error(err_init)}
+
+            run_git_command(["add", "-A"], cwd=self.root, timeout=15)
+            # Ne jamais inclure les fichiers sensibles ou temporaires
+            run_git_command(
+                ["reset", "HEAD", "--", ".env", ".boitier-code", ".aider.studio"],
+                cwd=self.root,
+                timeout=5,
+            )
+
+            ok_clean, _, _ = run_git_command(
+                ["diff", "--cached", "--quiet"],
+                cwd=self.root,
+                timeout=5,
+            )
+            if ok_clean:
+                return {"ok": True, "created": False, "message": "Tout est déjà sauvegardé."}
+
+            login = (self._github_account_cache or {}).get("login", "")
+            ensure_git_identity(self.root, github_login=login)
+            commit_title = (message or "").strip() or "Sauvegarde depuis BOITIER-CODE"
+            ok_c, _, err_c = run_git_command(
+                ["commit", "-m", commit_title],
+                cwd=self.root,
+                timeout=20,
+            )
+            if not ok_c:
+                return {"ok": False, "error": friendly_git_error(err_c)}
+
+            ok_h, out_h, _ = run_git_command(["rev-parse", "HEAD"], cwd=self.root, timeout=5)
+            if ok_h and out_h.strip():
+                self.session_commits.add(out_h.strip())
+
+            info_msg = f"Sauvegarde enregistrée : « {commit_title} »"
+            self.messages.append({"role": "info", "content": info_msg})
+            return {"ok": True, "created": True, "message": info_msg}
+
+    def push_to_github(self, commit_message: str = "", include_unsaved: bool = True) -> Dict:
+        if not self.is_git_repo():
+            return {
+                "ok": False,
+                "error": (
+                    "Ce dossier n'est pas encore relié à GitHub. Utilisez la section "
+                    "« Relier ou créer un dépôt GitHub » juste en dessous."
+                ),
+            }
+
+        gh_state = self.get_github_summary()
+        if not gh_state["remote"]["has_remote"]:
+            return {
+                "ok": False,
+                "error": (
+                    "Aucun dépôt GitHub n'est encore relié à ce dossier. "
+                    "Reliez un lien GitHub ou créez un nouveau dépôt ci-dessous."
+                ),
+            }
+
+        if include_unsaved and gh_state["unsaved_files"] > 0:
+            save_res = self.save_local_checkpoint(
+                commit_message.strip() or "Mise à jour depuis BOITIER-CODE"
+            )
+            if not save_res.get("ok"):
+                return save_res
+
+        branch = self.get_current_branch()
+        if not branch or branch == "HEAD":
+            return {"ok": False, "error": "Aucune branche Git active détectée."}
+
+        with self.lock:
+            token = self._get_github_token()
+            ok, _, err = run_git_command(
+                ["push", "-u", "origin", branch],
+                cwd=self.root,
+                github_token=token,
+                timeout=90,
+            )
+            if not ok:
+                return {"ok": False, "error": friendly_git_error(err)}
+
+            slug = gh_state["remote"]["slug"] or "GitHub"
+            msg = f"Modifications envoyées sur GitHub ({slug} · branche {branch})."
+            self.messages.append({"role": "info", "content": msg})
+            return {"ok": True, "message": msg}
+
+    def pull_from_github(self) -> Dict:
+        if not self.is_git_repo():
+            return {"ok": False, "error": "Ce dossier n'est pas relié à GitHub."}
+
+        gh_state = self.get_github_summary()
+        if not gh_state["remote"]["has_remote"]:
+            return {"ok": False, "error": "Aucun dépôt GitHub relié à ce dossier."}
+
+        branch = self.get_current_branch()
+        if not branch or branch == "HEAD":
+            return {"ok": False, "error": "Aucune branche Git active détectée."}
+
+        with self.lock:
+            token = self._get_github_token()
+            ok, _, err = run_git_command(
+                ["pull", "--ff-only", "origin", branch],
+                cwd=self.root,
+                github_token=token,
+                timeout=90,
+            )
+            if not ok:
+                return {"ok": False, "error": friendly_git_error(err)}
+
+            self._coder = None
+            slug = gh_state["remote"]["slug"] or "GitHub"
+            msg = f"Projet mis à jour depuis GitHub ({slug})."
+            self.messages.append({"role": "info", "content": msg})
+            return {"ok": True, "message": msg}
+
+    def create_blank_project(self, project_name: str, dest_parent: str = "") -> Dict:
+        clean_name = re.sub(r"[^A-Za-z0-9_.-]", "-", (project_name or "").strip()).strip("-")
+        if not clean_name:
+            return {"ok": False, "error": "Veuillez donner un nom valide au nouveau projet."}
+
+        parent = (
+            Path(dest_parent).expanduser().resolve()
+            if (dest_parent or "").strip()
+            else (Path.home() / "Projets_BOITIER-CODE").resolve()
+        )
+        parent.mkdir(parents=True, exist_ok=True)
+        target_dir = (parent / clean_name).resolve()
+
+        if target_dir.exists() and any(target_dir.iterdir()):
+            return {
+                "ok": False,
+                "error": (
+                    f"Un projet nommé « {clean_name} » existe déjà. "
+                    "Choisissez un autre nom ou ouvrez-le depuis les projets récents."
+                ),
+            }
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        starter_html = (
+            "<!DOCTYPE html>\n"
+            "<html lang=\"fr\">\n"
+            "<head>\n"
+            "  <meta charset=\"UTF-8\" />\n"
+            "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n"
+            f"  <title>{clean_name}</title>\n"
+            "  <link rel=\"stylesheet\" href=\"style.css\" />\n"
+            "</head>\n"
+            "<body>\n"
+            "  <main class=\"container\">\n"
+            f"    <h1>Bienvenue sur {clean_name}</h1>\n"
+            "    <p>Décrivez dans BOITIER-CODE ce que vous souhaitez construire ici.</p>\n"
+            "  </main>\n"
+            "</body>\n"
+            "</html>\n"
+        )
+        starter_css = (
+            "body {\n"
+            "  font-family: Inter, system-ui, sans-serif;\n"
+            "  margin: 0;\n"
+            "  padding: 48px 24px;\n"
+            "  background: #f8fafc;\n"
+            "  color: #0f172a;\n"
+            "}\n\n"
+            ".container {\n"
+            "  max-width: 720px;\n"
+            "  margin: 0 auto;\n"
+            "  background: #ffffff;\n"
+            "  border: 1px solid #e2e8f0;\n"
+            "  border-radius: 14px;\n"
+            "  padding: 32px;\n"
+            "}\n"
+        )
+        (target_dir / "index.html").write_text(starter_html, encoding="utf-8")
+        (target_dir / "style.css").write_text(starter_css, encoding="utf-8")
+
+        if self.git_available:
+            ok_init, _, _ = run_git_command(["init", "-b", "main"], cwd=target_dir, timeout=10)
+            if not ok_init:
+                run_git_command(["init"], cwd=target_dir, timeout=10)
+            login = (self._github_account_cache or {}).get("login", "")
+            ensure_git_identity(target_dir, github_login=login)
+            run_git_command(["add", "index.html", "style.css"], cwd=target_dir, timeout=10)
+            run_git_command(
+                ["commit", "-m", f"Création initiale du projet {clean_name}"],
+                cwd=target_dir,
+                timeout=10,
+            )
+
+        res = self.switch_project(str(target_dir))
+        if res.get("ok"):
+            self.editable_files.update({"index.html", "style.css"})
+            res["message"] = f"Nouveau projet « {clean_name} » créé et prêt à l'emploi."
+        return res
+
+    def switch_project(self, folder_path: str) -> Dict:
+        raw = (folder_path or "").strip()
+        if not raw:
+            return {"ok": False, "error": "Veuillez indiquer un dossier de projet."}
+
+        target = Path(raw).expanduser().resolve()
+        if not target.exists() or not target.is_dir():
+            return {"ok": False, "error": f"Dossier introuvable : {raw}"}
+
+        with self.lock:
+            self.root = self._detect_root(str(target))
+            self.editable_files.clear()
+            self.readonly_files.clear()
+            self.session_commits.clear()
+            self.web_snippets.clear()
+            self._saved_done_messages = []
+            self._coder = None
+            self._coder_edit_format = None
+            self._record_recent_project(self.root)
+            self.messages = [self._welcome_message()]
+            disp = self._display_project_name()
+            return {"ok": True, "message": f"Projet « {disp} » ouvert."}
+
+    def clone_or_open_github_repo(self, repo_input: str, dest_parent: str = "") -> Dict:
+        parsed = normalize_github_clone_target(repo_input)
+        if not parsed:
+            return {
+                "ok": False,
+                "error": (
+                    "Lien GitHub non reconnu. Exemple attendu : "
+                    "https://github.com/Boitier13/mon-projet"
+                ),
+            }
+
+        clone_url, repo_name = parsed
+        parent = (
+            Path(dest_parent).expanduser().resolve()
+            if (dest_parent or "").strip()
+            else (Path.home() / "Projets_BOITIER-CODE").resolve()
+        )
+        parent.mkdir(parents=True, exist_ok=True)
+        dest_dir = (parent / repo_name).resolve()
+
+        # Si déjà téléchargé sur l'ordinateur, on l'ouvre directement
+        if (dest_dir / ".git").exists():
+            return self.switch_project(str(dest_dir))
+
+        if dest_dir.exists() and any(dest_dir.iterdir()):
+            return {
+                "ok": False,
+                "error": (
+                    f"Le dossier « {dest_dir} » existe déjà et n'est pas vide. "
+                    "Ouvrez-le via « Dossier sur mon ordinateur »."
+                ),
+            }
+
+        token = self._get_github_token()
+        ok, _, err = run_git_command(
+            ["clone", clone_url, str(dest_dir)],
+            cwd=parent,
+            github_token=token,
+            timeout=180,
+        )
+        if not ok:
+            return {"ok": False, "error": friendly_git_error(err)}
+
+        return self.switch_project(str(dest_dir))
+
+    def link_or_create_github_repo(
+        self,
+        name: str = "",
+        description: str = "",
+        private: bool = True,
+        remote_url: str = "",
+    ) -> Dict:
+        if not self.git_available:
+            return {"ok": False, "error": "Git n'est pas installé sur cet ordinateur."}
+
+        target_url = ""
+        web_url = ""
+        if (remote_url or "").strip():
+            parsed = normalize_github_clone_target(remote_url)
+            if not parsed:
+                return {"ok": False, "error": "Lien GitHub invalide."}
+            target_url, _ = parsed
+            info = parse_github_remote(target_url)
+            web_url = info.get("web_url", "")
+        else:
+            token = self._get_github_token()
+            if not token:
+                return {
+                    "ok": False,
+                    "error": (
+                        "Connectez d'abord votre clé personnelle GitHub dans « Mon compte GitHub » "
+                        "pour créer un nouveau dépôt automatiquement."
+                    ),
+                }
+            created = create_user_github_repo(
+                token,
+                name=name or self.root.name,
+                description=description,
+                private=private,
+            )
+            if not created.get("ok"):
+                return created
+            target_url = created["clone_url"]
+            web_url = created["web_url"]
+
+        if not self.is_git_repo():
+            ok_i, _, err_i = run_git_command(["init", "-b", "main"], cwd=self.root, timeout=10)
+            if not ok_i:
+                run_git_command(["init"], cwd=self.root, timeout=10)
+
+        ok_has, _, _ = run_git_command(["remote", "get-url", "origin"], cwd=self.root, timeout=4)
+        if ok_has:
+            ok_r, _, err_r = run_git_command(
+                ["remote", "set-url", "origin", target_url],
+                cwd=self.root,
+                timeout=6,
+            )
+        else:
+            ok_r, _, err_r = run_git_command(
+                ["remote", "add", "origin", target_url],
+                cwd=self.root,
+                timeout=6,
+            )
+        if not ok_r:
+            return {"ok": False, "error": friendly_git_error(err_r)}
+
+        msg = f"Dépôt GitHub relié avec succès ({web_url or target_url})."
+        self.messages.append({"role": "info", "content": msg})
+        return {"ok": True, "message": msg, "web_url": web_url}
+
+    def get_preview_info(self) -> Dict:
+        """Détecte automatiquement les pages HTML prévisualisables du projet ouvert."""
+        is_self_repo = self.root.resolve() == APP_INSTALL_ROOT
+        all_files = self.list_project_files(limit=400)
+        html_candidates: List[str] = []
+        for f in all_files:
+            if not f.lower().endswith((".html", ".htm")):
+                continue
+            if is_self_repo and f.startswith(("aider/", "benchmark/", "tests/")):
+                continue
+            html_candidates.append(f)
+
+        preferred_order = (
+            "index.html",
+            "public/index.html",
+            "src/index.html",
+            "dist/index.html",
+            "docs/index.html",
+        )
+        entry = ""
+        for pref in preferred_order:
+            if pref in html_candidates:
+                entry = pref
+                break
+        if not entry and html_candidates:
+            entry = html_candidates[0]
+
+        return {
+            "has_static_html": bool(entry),
+            "default_entry": entry,
+            "html_files": html_candidates[:25],
+        }
+
+    def get_state(self) -> Dict:
+        all_files = self.list_project_files()
+        file_items = []
+        for f in all_files:
+            if f in self.editable_files:
+                status = "editable"
+            elif f in self.readonly_files:
+                status = "readonly"
+            else:
+                status = "inactive"
+            file_items.append({"path": f, "status": status})
+
+        providers = {}
+        stored_keys = self.settings.get("api_keys", {})
+        for prov, env_var in PROVIDER_ENV_MAP.items():
+            val = os.environ.get(env_var) or stored_keys.get(prov, "")
+            is_non_secret = prov in NON_SECRET_PROVIDER_FIELDS
+            providers[prov] = {
+                "configured": bool(val),
+                "masked": val if is_non_secret else mask_key(val),
+            }
+
+        return {
+            "project_name": self._display_project_name(),
+            "project_path": str(self.root),
+            "is_git_repo": self.is_git_repo(),
+            "branch": self.get_current_branch(),
+            "engine_installed": self.check_aider_engine_installed(),
+            "has_api_key": self.has_any_api_key(),
+            "mode": self.mode,
+            "model": self.model_name,
+            "available_models": DEFAULT_MODELS,
+            "theme": self.theme,
+            "font": self.font,
+            "chat_language": self.chat_language,
+            "auto_fallback": self.auto_fallback,
+            "deep_planning": self.deep_planning,
+            "providers": providers,
+            "cost": {
+                "last": round(self.last_message_cost, 4),
+                "session": round(self.total_cost, 4),
+            },
+            "files": file_items,
+            "editable_count": len(self.editable_files),
+            "readonly_count": len(self.readonly_files),
+            "messages": self.messages,
+            "diff": self.get_diff_summary(),
+            "commits": self.get_recent_commits(),
+            "github": self.get_github_summary(),
+            "preview": self.get_preview_info(),
+        }

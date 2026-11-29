@@ -3,6 +3,7 @@
 aider.code-workspace
 *.pyc
 .aider*
+.boitier-code/
 aider_chat.egg-info/
 build
 dist/

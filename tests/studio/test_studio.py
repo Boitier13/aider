@@ -1,0 +1,330 @@
+import json
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+
+from aider.studio.bridge import AiderStudioBridge, parse_unified_diff
+from aider.studio.github_sync import (
+    normalize_github_clone_target,
+    parse_github_remote,
+    scrub_secrets,
+)
+from aider.studio.server import create_server
+
+
+class TestAiderStudio(unittest.TestCase):
+    def setUp(self):
+        self.repo_root = str(Path(__file__).resolve().parents[2])
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.settings_file = Path(self.tmp_dir.name) / "studio-settings.json"
+        self.server = create_server(
+            host="127.0.0.1",
+            port=0,
+            root=self.repo_root,
+            settings_path=self.settings_file,
+        )
+        self.port = self.server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+        self.tmp_dir.cleanup()
+
+    def _get_json(self, path: str) -> dict:
+        with urllib.request.urlopen(self.base_url + path, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _post_json(self, path: str, payload: dict) -> dict:
+        raw = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            self.base_url + path,
+            data=raw,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            return json.loads(resp.read().decode("utf-8"))
+
+    def test_index_html_contains_themes_fonts_and_branding(self):
+        with urllib.request.urlopen(self.base_url + "/", timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        self.assertIn("BOITIER-CODE", html)
+        self.assertIn("/static/logo.png", html)
+        self.assertIn("/static/favicon.png", html)
+        self.assertIn('data-theme="light"', html)
+        self.assertIn('data-font="inter"', html)
+        self.assertIn("family=Inter", html)
+        self.assertIn('value="georgia"', html)
+        self.assertIn('value="sans"', html)
+        self.assertIn('value="serif"', html)
+        self.assertIn("Construire / Modifier", html)
+        self.assertIn("Discuter / Question", html)
+        self.assertNotIn('data-mode="architect"', html)
+        self.assertIn('id="modalThemeSelect"', html)
+        self.assertIn('id="modalFontSelect"', html)
+        self.assertNotIn('id="costValue"', html)
+        self.assertNotIn('id="fontSelect"', html)
+        self.assertNotIn('id="themeBtn"', html)
+
+        with urllib.request.urlopen(self.base_url + "/static/logo.png", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "image/png")
+            logo_bytes = resp.read()
+            self.assertTrue(logo_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        with urllib.request.urlopen(self.base_url + "/static/styles.css", timeout=5) as resp:
+            css = resp.read().decode("utf-8")
+        self.assertIn(':root[data-theme="light"]', css)
+        self.assertIn(':root[data-theme="dark"]', css)
+        self.assertIn('"Inter"', css)
+        self.assertIn("Georgia", css)
+
+    def test_state_and_file_toggle(self):
+        state = self._get_json("/api/state")
+        self.assertTrue(state["is_git_repo"])
+        self.assertGreater(len(state["files"]), 10)
+        self.assertEqual(state["mode"], "code")
+
+        res = self._post_json(
+            "/api/files/toggle",
+            {"path": "README.md", "status": "editable"},
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["state"]["editable_count"], 1)
+
+        res2 = self._post_json(
+            "/api/files/toggle",
+            {"path": "README.md", "status": "inactive"},
+        )
+        self.assertTrue(res2["ok"])
+        self.assertEqual(res2["state"]["editable_count"], 0)
+
+    def test_mode_theme_and_font_preferences(self):
+        res_mode = self._post_json("/api/mode", {"mode": "ask"})
+        self.assertTrue(res_mode["ok"])
+        self.assertEqual(res_mode["state"]["mode"], "ask")
+        self.assertEqual(self.server.bridge._choose_edit_format("Bonjour"), "ask")
+
+        res_code = self._post_json("/api/mode", {"mode": "code"})
+        self.assertEqual(res_code["state"]["mode"], "code")
+        self.assertIsNone(self.server.bridge._choose_edit_format("Change la couleur"))
+        self.assertEqual(
+            self.server.bridge._choose_edit_format("Construis une application complète"),
+            "architect",
+        )
+
+        res_pref = self._post_json(
+            "/api/settings",
+            {"theme": "light", "font": "georgia", "deep_planning": "always"},
+        )
+        self.assertTrue(res_pref["ok"])
+        self.assertEqual(res_pref["state"]["theme"], "light")
+        self.assertEqual(res_pref["state"]["font"], "georgia")
+        self.assertEqual(res_pref["state"]["deep_planning"], "always")
+        self.assertEqual(self.server.bridge._choose_edit_format("Petit test"), "architect")
+
+    def test_path_traversal_blocked(self):
+        bridge = AiderStudioBridge(root=self.repo_root, settings_path=self.settings_file)
+        self.assertIsNone(bridge.resolve_safe_path("../../etc/passwd"))
+        self.assertIsNone(bridge.resolve_safe_path("/etc/passwd"))
+        self.assertIsNone(bridge.resolve_safe_path(".git/config"))
+        self.assertIsNone(bridge.resolve_safe_path(".env"))
+
+    def test_github_remote_parsing_and_sync_workflow(self):
+        with urllib.request.urlopen(self.base_url + "/", timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        self.assertIn("githubModal", html)
+        self.assertIn("githubTopBtn", html)
+
+        info_https = parse_github_remote("https://tok123@github.com/Boitier13/aider.git")
+        self.assertTrue(info_https["is_github"])
+        self.assertEqual(info_https["slug"], "Boitier13/aider")
+        self.assertEqual(info_https["web_url"], "https://github.com/Boitier13/aider")
+
+        info_ssh = parse_github_remote("git@github.com:Boitier13/mon-site.git")
+        self.assertEqual(info_ssh["slug"], "Boitier13/mon-site")
+
+        clone_target = normalize_github_clone_target(
+            "https://github.com/Boitier13/mon-site/tree/main"
+        )
+        self.assertEqual(
+            clone_target,
+            ("https://github.com/Boitier13/mon-site.git", "mon-site"),
+        )
+        self.assertNotIn("ghp_secret999", scrub_secrets("Erreur ghp_secret999 test"))
+
+        # Test complet sauvegarde + push + clone + pull sur dépôts temporaires isolés
+        work_base = Path(self.tmp_dir.name)
+        bare_remote = work_base / "remote.git"
+        local_proj = work_base / "mon_projet"
+        clones_dir = work_base / "mes_clones"
+        local_proj.mkdir()
+        subprocess.check_call(
+            ["git", "init", "--bare", "-b", "main", str(bare_remote)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.check_call(
+            ["git", "init", "-b", "main"],
+            cwd=str(local_proj),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.check_call(
+            ["git", "remote", "add", "origin", str(bare_remote)],
+            cwd=str(local_proj),
+        )
+        (local_proj / "bonjour.py").write_text("x = 1\n", encoding="utf-8")
+
+        iso_bridge = AiderStudioBridge(
+            root=str(local_proj),
+            settings_path=work_base / "iso-settings.json",
+        )
+        push_res = iso_bridge.push_to_github(commit_message="Première version")
+        self.assertTrue(push_res["ok"])
+        self.assertEqual(iso_bridge.get_github_summary()["unsaved_files"], 0)
+
+        clone_res = iso_bridge.clone_or_open_github_repo(
+            str(bare_remote),
+            dest_parent=str(clones_dir),
+        )
+        self.assertTrue(clone_res["ok"])
+        self.assertTrue((clones_dir / "remote" / "bonjour.py").exists())
+
+        # Ajoute une modification depuis local_proj puis vérifie pull depuis le clone
+        iso_bridge.switch_project(str(local_proj))
+        (local_proj / "bonjour.py").write_text("x = 2\n", encoding="utf-8")
+        self.assertTrue(iso_bridge.push_to_github(commit_message="Seconde version")["ok"])
+
+        iso_bridge.switch_project(str(clones_dir / "remote"))
+        pull_res = iso_bridge.pull_from_github()
+        self.assertTrue(pull_res["ok"])
+        self.assertEqual(
+            (clones_dir / "remote" / "bonjour.py").read_text(encoding="utf-8"),
+            "x = 2\n",
+        )
+
+    def test_six_providers_present_and_auto_selected(self):
+        with urllib.request.urlopen(self.base_url + "/", timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        for input_id in (
+            "keyGroq",
+            "keyGemini",
+            "keyModelscope",
+            "keyCloudflare",
+            "keyCloudflareAccountId",
+            "keyOpenrouter",
+            "keyNvidia",
+        ):
+            self.assertIn(input_id, html)
+
+        state = self._get_json("/api/state")
+        provider_keys = set(state["providers"].keys())
+        for expected in ("groq", "gemini", "modelscope", "cloudflare", "openrouter", "nvidia"):
+            self.assertIn(expected, provider_keys)
+
+        # Saving an NVIDIA key auto-selects an NVIDIA model if current model has no key
+        res = self._post_json(
+            "/api/settings",
+            {"api_keys": {"nvidia": "nvapi-test-123456"}},
+        )
+        try:
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["state"]["providers"]["nvidia"]["configured"])
+            self.assertEqual(res["state"]["providers"]["nvidia"]["masked"], "••••••••3456")
+            self.assertTrue(res["state"]["model"].startswith("nvidia_nim/"))
+        finally:
+            self._post_json("/api/settings", {"api_keys": {"nvidia": ""}})
+
+    def test_no_emojis_no_aider_mentions_and_live_preview(self):
+        import re
+
+        emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+        for asset in ("/", "/static/styles.css", "/static/app.js"):
+            with urllib.request.urlopen(self.base_url + asset, timeout=5) as resp:
+                text = resp.read().decode("utf-8")
+            self.assertEqual(emoji_re.findall(text), [], f"Emoji found in {asset}")
+            self.assertNotIn("aider", text.lower(), f"Word 'aider' found in {asset}")
+
+        # Vérifie l'aperçu en direct (/preview/) sur un projet web temporaire
+        web_proj = Path(self.tmp_dir.name) / "site_demo"
+        web_proj.mkdir()
+        (web_proj / "index.html").write_text(
+            "<h1>Bonjour depuis mon application</h1>",
+            encoding="utf-8",
+        )
+        res = self._post_json("/api/project/open", {"folder_path": str(web_proj)})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["state"]["preview"]["default_entry"], "index.html")
+
+        with urllib.request.urlopen(self.base_url + "/preview/", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            preview_html = resp.read().decode("utf-8")
+        self.assertIn("Bonjour depuis mon application", preview_html)
+
+    def test_create_blank_project_and_auto_fallback_candidates(self):
+        dest_parent = Path(self.tmp_dir.name) / "nouveaux_projets"
+        res = self._post_json(
+            "/api/project/create",
+            {"name": "mon-site-vitrine", "dest_parent": str(dest_parent)},
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["state"]["project_name"], "mon-site-vitrine")
+        self.assertTrue(res["state"]["is_git_repo"])
+        self.assertEqual(res["state"]["editable_count"], 2)
+        self.assertEqual(res["state"]["preview"]["default_entry"], "index.html")
+
+        with urllib.request.urlopen(self.base_url + "/preview/", timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        self.assertIn("Bienvenue sur mon-site-vitrine", html)
+
+        # Configure deux services d'IA et vérifie la liste de relais automatique
+        res_keys = self._post_json(
+            "/api/settings",
+            {
+                "auto_fallback": True,
+                "api_keys": {
+                    "groq": "gsk_test_1111",
+                    "gemini": "AIza_test_2222",
+                },
+            },
+        )
+        try:
+            self.assertTrue(res_keys["ok"])
+            self.assertTrue(res_keys["state"]["auto_fallback"])
+            fallbacks = self.server.bridge._get_fallback_models("groq/llama-3.3-70b-versatile")
+            providers = [m["provider"] for m in fallbacks]
+            self.assertIn("gemini", providers)
+            self.assertNotIn("groq", providers)
+        finally:
+            self._post_json("/api/settings", {"api_keys": {"groq": "", "gemini": ""}})
+
+    def test_unified_diff_parser(self):
+        sample = (
+            "diff --git a/demo.py b/demo.py\n"
+            "index 1111111..2222222 100644\n"
+            "--- a/demo.py\n"
+            "+++ b/demo.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-ancien = 1\n"
+            "+nouveau = 2\n"
+            " stable = True\n"
+        )
+        parsed = parse_unified_diff(sample)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["file"], "demo.py")
+        self.assertEqual(parsed[0]["added"], 1)
+        self.assertEqual(parsed[0]["removed"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
