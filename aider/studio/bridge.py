@@ -199,6 +199,19 @@ DEFAULT_MODELS = [
 ]
 
 APP_INSTALL_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_APP_GITHUB_URL = "https://github.com/Boitier13/aider.git"
+
+
+def _is_boitier_code_folder(folder: Path) -> bool:
+    try:
+        resolved = folder.resolve()
+    except Exception:
+        resolved = folder
+    if resolved == APP_INSTALL_ROOT:
+        return True
+    return (resolved / "studio.py").is_file() and (
+        resolved / "aider" / "studio" / "bridge.py"
+    ).is_file()
 
 IGNORED_DIRS = {
     ".git",
@@ -344,6 +357,7 @@ class AiderStudioBridge:
         )
         self.settings = self._load_settings()
         self._apply_env_keys()
+        self._ensure_app_install_git_link()
 
         raw_mode = self.settings.get("mode", "code")
         self.mode = "ask" if raw_mode == "ask" else "code"
@@ -373,6 +387,8 @@ class AiderStudioBridge:
 
     def _detect_root(self, explicit_root: Optional[str]) -> Path:
         base = Path(explicit_root).resolve() if explicit_root else Path.cwd().resolve()
+        if _is_boitier_code_folder(base):
+            return base
         if self.git_available:
             try:
                 out = subprocess.check_output(
@@ -390,9 +406,63 @@ class AiderStudioBridge:
 
     def _display_project_name(self, folder: Optional[Path] = None) -> str:
         target = (folder or self.root).resolve()
-        if target == APP_INSTALL_ROOT:
+        if _is_boitier_code_folder(target):
             return "BOITIER-CODE"
         return target.name
+
+    def _has_git_head(self, folder: Optional[Path] = None) -> bool:
+        target = (folder or self.root).resolve()
+        if not self.git_available:
+            return False
+        ok, _, _ = run_git_command(["rev-parse", "--verify", "HEAD"], cwd=target, timeout=4)
+        return ok
+
+    def _hydrate_install_repo_from_origin(self, target_root: Path) -> None:
+        token = self._get_github_token()
+        ok_f, _, _ = run_git_command(
+            ["fetch", "--depth=20", "origin", "main"],
+            cwd=target_root,
+            github_token=token,
+            timeout=25,
+        )
+        if not ok_f:
+            return
+        with self.lock:
+            if not self._has_git_head(target_root):
+                run_git_command(["reset", "--mixed", "origin/main"], cwd=target_root, timeout=10)
+                run_git_command(
+                    ["branch", "--set-upstream-to=origin/main", "main"],
+                    cwd=target_root,
+                    timeout=5,
+                )
+                run_git_command(["checkout", "--", "."], cwd=target_root, timeout=10)
+
+    def _ensure_app_install_git_link(
+        self,
+        remote_url: Optional[str] = None,
+        allow_bg_fetch: bool = True,
+    ) -> None:
+        """Relie automatiquement un dossier BOITIER-CODE décompressé d'un .zip à son GitHub."""
+        if not self.git_available or not _is_boitier_code_folder(self.root):
+            return
+        target_url = remote_url or DEFAULT_APP_GITHUB_URL
+        if not self.is_git_repo():
+            ok_init, _, _ = run_git_command(["init", "-b", "main"], cwd=self.root, timeout=8)
+            if not ok_init:
+                run_git_command(["init"], cwd=self.root, timeout=8)
+
+        ok_rem, out_rem, _ = run_git_command(
+            ["remote", "get-url", "origin"], cwd=self.root, timeout=4
+        )
+        if not ok_rem or not out_rem.strip():
+            run_git_command(["remote", "add", "origin", target_url], cwd=self.root, timeout=5)
+
+        if allow_bg_fetch and not self._has_git_head(self.root):
+            threading.Thread(
+                target=self._hydrate_install_repo_from_origin,
+                args=(self.root,),
+                daemon=True,
+            ).start()
 
     def _welcome_message(self) -> Dict:
         files_count = len(self.list_project_files())
@@ -566,15 +636,21 @@ class AiderStudioBridge:
         if not self.is_git_repo():
             return ""
         try:
-            return subprocess.check_output(
+            out = subprocess.check_output(
                 ["git", "rev-parse", "--abbrev-ref", "HEAD"],
                 cwd=str(self.root),
                 stderr=subprocess.DEVNULL,
                 text=True,
                 creationflags=WIN_NO_WINDOW,
             ).strip()
+            if out and out != "HEAD":
+                return out
         except Exception:
-            return ""
+            pass
+        ok_sym, out_sym, _ = run_git_command(
+            ["symbolic-ref", "--short", "HEAD"], cwd=self.root, timeout=4
+        )
+        return out_sym.strip() if ok_sym else ""
 
     def list_project_files(self, limit: int = 400) -> List[str]:
         files: List[str] = []
@@ -1120,6 +1196,117 @@ class AiderStudioBridge:
             if (self.root / rel).exists()
         }
 
+    def _auto_select_mentioned_files(self, prompt: str) -> None:
+        """Coche automatiquement les fichiers du projet nommés explicitement dans la demande."""
+        if self.mode != "code" or not prompt:
+            return
+        all_files = self.list_project_files(limit=400)
+        if not all_files:
+            return
+
+        by_basename: Dict[str, List[str]] = {}
+        for rel in all_files:
+            base = rel.rsplit("/", 1)[-1].lower()
+            by_basename.setdefault(base, []).append(rel)
+
+        low_prompt = prompt.lower()
+        for rel in all_files:
+            if len(rel) >= 5 and rel.lower() in low_prompt:
+                self.editable_files.add(rel)
+
+        tokens = re.findall(r"[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,6}", prompt)
+        for tok in tokens:
+            clean_tok = tok.strip("./").lower()
+            matches = by_basename.get(clean_tok, [])
+            if len(matches) == 1:
+                self.editable_files.add(matches[0])
+
+    def _build_boitier_system_context(self) -> str:
+        """Construit les consignes d'identité et d'état en direct de BOITIER-CODE."""
+        proj_name = self._display_project_name()
+        is_self_app = _is_boitier_code_folder(self.root)
+        mode_desc = (
+            "Discuter / Question (lecture seule : conseille et réponds sans modifier aucun fichier)"
+            if self.mode == "ask"
+            else "Construire / Modifier (création et modification directe des fichiers cochés)"
+        )
+
+        gh = self.get_github_summary()
+        rem = gh.get("remote") or {}
+        if rem.get("has_remote"):
+            shown_slug = rem.get("display_slug") or rem.get("slug") or "GitHub"
+            br = gh.get("branch") or "main"
+            gh_desc = f"Connecté au dépôt GitHub « {shown_slug} » (branche {br})"
+        else:
+            gh_desc = "Dossier local sur l'ordinateur (reliage possible via le bouton GitHub)"
+
+        checked = sorted(self.editable_files)
+        checked_str = (
+            ", ".join(checked[:25])
+            if checked
+            else "Aucun fichier coché pour l'instant dans l'Explorateur à gauche"
+        )
+
+        all_files = self.list_project_files(limit=400)
+        sample_files = all_files[:45]
+        more_count = max(0, len(all_files) - len(sample_files))
+        files_overview = ", ".join(sample_files)
+        if more_count > 0:
+            files_overview += f" (+ {more_count} autres fichiers)"
+
+        lines = [
+            "=== CONTEXTE OFFICIEL DE L'APPLICATION BOITIER-CODE ===",
+            "1. IDENTITÉ : Tu es l'assistant IA intégré directement à l'application de bureau "
+            "française BOITIER-CODE. Tu ES bien connecté en direct à BOITIER-CODE et au dossier "
+            "de projet ouvert sur l'ordinateur de l'utilisateur.",
+            "2. RÈGLE DE NOMMAGE : L'application s'appelle exclusivement BOITIER-CODE "
+            "(ne mentionne jamais le nom « Aider »). Utilise toujours un français simple, "
+            "clair, bienveillant et peu technique, adapté à un utilisateur non programmeur.",
+            f"3. PROJET ACTUELLEMENT OUVERT : « {proj_name} » ({len(all_files)} fichiers).",
+            f"4. MODE DE TRAVAIL ACTIF : {mode_desc}.",
+            f"5. CONNEXION GITHUB : {gh_desc}.",
+            f"6. FICHIERS COCHÉS (ACTIFS POUR MODIFICATION) : {checked_str}.",
+            f"7. APERÇU DES FICHIERS DU PROJET : {files_overview or 'Dossier vide'}.",
+            "8. REPÈRES DE L'INTERFACE BOITIER-CODE POUR GUIDER L'UTILISATEUR :",
+            "   - À gauche (Explorateur) : dossiers et fichiers avec cases à cocher (cocher un "
+            "fichier le rend « Actif » pour que tu puisses le modifier), bouton « Nouveau projet » "
+            "et Actions rapides (Importer page web, Joindre une image, Vérifier erreurs, "
+            "Nouvelle session).",
+            "   - En haut : modes « Construire / Modifier » et « Discuter / Question », choix du "
+            "modèle parmi 7 services d'IA, bouton « Aperçu », bouton « GitHub » (Envoyer sur "
+            "GitHub / Récupérer depuis GitHub) et bouton « Réglages » (4 thèmes dont VS Code "
+            "Sombre par défaut, 5 polices, clés d'IA).",
+            "   - À droite : onglets « Modifications » (avant/après + Annuler la dernière "
+            "modification), « Aperçu » (formats Ordinateur / Android / iPhone + Pivoter), "
+            "« Historique » et « Fichier ».",
+        ]
+
+        if is_self_app:
+            lines.append(
+                "9. AUTO-ÉVOLUTION DE BOITIER-CODE : Le projet actuellement ouvert EST le code "
+                "source de BOITIER-CODE lui-même ! Ses fichiers clés sont : "
+                "`aider/studio/static/index.html` (structure visuelle), "
+                "`aider/studio/static/styles.css` (couleurs et thèmes VS Code), "
+                "`aider/studio/static/app.js` (logique de l'interface), "
+                "`aider/studio/bridge.py` (moteur et IA), "
+                "`aider/studio/server.py` (fenêtre logicielle / navigateur) et "
+                "`aider/studio/github_sync.py` (synchronisation GitHub). "
+                "Si l'utilisateur souhaite faire évoluer BOITIER-CODE et que le fichier concerné "
+                "n'est pas encore coché, indique-lui simplement quel fichier cocher dans "
+                "l'Explorateur à gauche (via « Rechercher un fichier... »)."
+            )
+
+        lines.append("=======================================================")
+        return "\n".join(lines)
+
+    def _apply_boitier_context_to_coder(self, coder) -> None:
+        ctx = self._build_boitier_system_context()
+        if getattr(coder, "main_model", None) is not None:
+            coder.main_model.system_prompt_prefix = ctx
+            ed_model = getattr(coder.main_model, "editor_model", None)
+            if ed_model is not None and ed_model is not coder.main_model:
+                ed_model.system_prompt_prefix = ctx
+
     def send_chat_message(self, user_text: str) -> Dict:
         prompt = (user_text or "").strip()
         if not prompt:
@@ -1179,10 +1366,10 @@ class AiderStudioBridge:
 
             if not self.check_aider_engine_installed():
                 guide = (
-                    "Votre clé d'accès est bien enregistrée ! Pour activer le moteur complet "
-                    "de **BOITIER-CODE** sur cet ordinateur, installez une seule fois ses "
-                    "composants en lançant dans un terminal :\n\n"
-                    "`pip install -e .`\n\n"
+                    "Votre clé d'accès est bien enregistrée ! Pour terminer l'installation "
+                    "des composants internes de **BOITIER-CODE** sur cet ordinateur, fermez "
+                    "puis relancez simplement **BOITIER-CODE.exe** (ou exécutez "
+                    "`python aider/studio/setup_deps.py`).\n\n"
                     "En attendant, vous pouvez déjà explorer tous vos fichiers, vos sauvegardes "
                     "et les comparaisons Avant/Après !"
                 )
@@ -1196,6 +1383,8 @@ class AiderStudioBridge:
 
             try:
                 from aider.coders import base_coder
+
+                self._auto_select_mentioned_files(prompt)
 
                 full_prompt = prompt
                 if self.web_snippets:
@@ -1217,6 +1406,8 @@ class AiderStudioBridge:
 
                 try:
                     coder = self._ensure_coder(chosen_fmt)
+                    self._sync_files_to_coder()
+                    self._apply_boitier_context_to_coder(coder)
                     if self._coder_io is not None:
                         self._coder_io.captured_notices.clear()
                         self._coder_io.captured_errors.clear()
@@ -1235,6 +1426,8 @@ class AiderStudioBridge:
                             self._save_settings()
                             self._stash_coder_history()
                             coder = self._ensure_coder(chosen_fmt)
+                            self._sync_files_to_coder()
+                            self._apply_boitier_context_to_coder(coder)
                             if self._coder_io is not None:
                                 self._coder_io.captured_notices.clear()
                                 self._coder_io.captured_errors.clear()
@@ -1505,12 +1698,18 @@ class AiderStudioBridge:
             if not ok:
                 return {"ok": False, "error": friendly_git_error(err)}
 
-            slug = gh_state["remote"]["slug"] or "GitHub"
+            slug = (
+                gh_state["remote"].get("display_slug")
+                or gh_state["remote"].get("slug")
+                or "GitHub"
+            )
             msg = f"Modifications envoyées sur GitHub ({slug} · branche {branch})."
             self.messages.append({"role": "info", "content": msg})
             return {"ok": True, "message": msg}
 
     def pull_from_github(self) -> Dict:
+        if not self.is_git_repo():
+            self._ensure_app_install_git_link(allow_bg_fetch=False)
         if not self.is_git_repo():
             return {"ok": False, "error": "Ce dossier n'est pas relié à GitHub."}
 
@@ -1518,23 +1717,46 @@ class AiderStudioBridge:
         if not gh_state["remote"]["has_remote"]:
             return {"ok": False, "error": "Aucun dépôt GitHub relié à ce dossier."}
 
-        branch = self.get_current_branch()
-        if not branch or branch == "HEAD":
+        branch = self.get_current_branch() or "main"
+        if branch == "HEAD":
             return {"ok": False, "error": "Aucune branche Git active détectée."}
 
         with self.lock:
             token = self._get_github_token()
-            ok, _, err = run_git_command(
-                ["pull", "--ff-only", "origin", branch],
-                cwd=self.root,
-                github_token=token,
-                timeout=90,
-            )
-            if not ok:
-                return {"ok": False, "error": friendly_git_error(err)}
+            if not self._has_git_head():
+                ok_f, _, err_f = run_git_command(
+                    ["fetch", "--depth=20", "origin", branch],
+                    cwd=self.root,
+                    github_token=token,
+                    timeout=90,
+                )
+                if not ok_f:
+                    return {"ok": False, "error": friendly_git_error(err_f)}
+                run_git_command(
+                    ["reset", "--mixed", f"origin/{branch}"], cwd=self.root, timeout=15
+                )
+                run_git_command(
+                    ["branch", f"--set-upstream-to=origin/{branch}", branch],
+                    cwd=self.root,
+                    timeout=5,
+                )
+                run_git_command(["checkout", "--", "."], cwd=self.root, timeout=15)
+            else:
+                ok, _, err = run_git_command(
+                    ["pull", "--ff-only", "origin", branch],
+                    cwd=self.root,
+                    github_token=token,
+                    timeout=90,
+                )
+                if not ok:
+                    return {"ok": False, "error": friendly_git_error(err)}
 
             self._coder = None
-            slug = gh_state["remote"]["slug"] or "GitHub"
+            slug = (
+                gh_state["remote"].get("display_slug")
+                or gh_state["remote"].get("slug")
+                or "GitHub"
+            )
             msg = f"Projet mis à jour depuis GitHub ({slug})."
             self.messages.append({"role": "info", "content": msg})
             return {"ok": True, "message": msg}

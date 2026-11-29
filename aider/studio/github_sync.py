@@ -327,10 +327,15 @@ def fetch_user_github_repos(github_token: str = "") -> Dict:
     for item in raw_items:
         if not isinstance(item, dict) or not item.get("full_name"):
             continue
+        slug_str = str(item["full_name"])
+        disp_slug = re.sub(r"/aider$", "/BOITIER-CODE", slug_str, flags=re.IGNORECASE)
+        raw_name = str(item.get("name") or slug_str)
+        disp_name = "BOITIER-CODE" if raw_name.lower() == "aider" else raw_name
         repos.append(
             {
-                "slug": str(item["full_name"]),
-                "name": str(item.get("name") or item["full_name"]),
+                "slug": slug_str,
+                "display_slug": disp_slug,
+                "name": disp_name,
                 "private": bool(item.get("private", False)),
                 "description": str(item.get("description") or ""),
                 "web_url": str(item.get("html_url") or ""),

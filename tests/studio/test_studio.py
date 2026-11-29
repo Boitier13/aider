@@ -493,6 +493,94 @@ class TestAiderStudio(unittest.TestCase):
         self.assertTrue((repo_root / "Lancer_BOITIER-CODE_Navigateur.bat").is_file())
         self.assertTrue((repo_root / "Creer_Raccourci_Bureau.bat").is_file())
 
+    def test_boitier_code_ai_context_and_zip_github_relink(self):
+        from unittest import mock
+
+        # 1. Conscience directe de BOITIER-CODE dans les consignes envoyées à l'IA
+        ctx = self.server.bridge._build_boitier_system_context()
+        self.assertIn("connecté en direct à BOITIER-CODE", ctx)
+        self.assertIn("AUTO-ÉVOLUTION DE BOITIER-CODE", ctx)
+        self.assertIn("aider/studio/static/index.html", ctx)
+
+        # 2. Sélection automatique d'un fichier nommé explicitement en mode Construire
+        self.server.bridge.mode = "code"
+        self.server.bridge.editable_files.clear()
+        self.server.bridge._auto_select_mentioned_files(
+            "Peux-tu améliorer le texte dans GUIDE_BOITIER-CODE.md ?"
+        )
+        self.assertIn("GUIDE_BOITIER-CODE.md", self.server.bridge.editable_files)
+
+        # En mode Discuter / Question, aucun fichier ne doit être coché automatiquement
+        self.server.bridge.mode = "ask"
+        self.server.bridge.editable_files.clear()
+        self.server.bridge._auto_select_mentioned_files("Regarde GUIDE_BOITIER-CODE.md")
+        self.assertEqual(len(self.server.bridge.editable_files), 0)
+        self.server.bridge.mode = "code"
+
+        # 3. Simulation d'un dossier décompressé depuis main.zip (sans .git au départ)
+        work = Path(self.tmp_dir.name) / "sim_zip"
+        bare_origin = work / "origin_boitier.git"
+        seed_repo = work / "seed"
+        unzipped = work / "aider-main"
+        seed_repo.mkdir(parents=True)
+        unzipped.mkdir(parents=True)
+
+        subprocess.check_call(
+            ["git", "init", "--bare", "-b", "main", str(bare_origin)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.check_call(
+            ["git", "init", "-b", "main"],
+            cwd=str(seed_repo),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        (seed_repo / "studio.py").write_text("# v2\n", encoding="utf-8")
+        (seed_repo / "aider" / "studio").mkdir(parents=True)
+        (seed_repo / "aider" / "studio" / "bridge.py").write_text("# bridge v2\n", encoding="utf-8")
+        subprocess.check_call(["git", "add", "-A"], cwd=str(seed_repo))
+        subprocess.check_call(
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@e.com",
+                "commit",
+                "-m",
+                "Version distante v2",
+            ],
+            cwd=str(seed_repo),
+            stdout=subprocess.DEVNULL,
+        )
+        subprocess.check_call(
+            ["git", "remote", "add", "origin", str(bare_origin)], cwd=str(seed_repo)
+        )
+        subprocess.check_call(
+            ["git", "push", "-u", "origin", "main"],
+            cwd=str(seed_repo),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        # Dossier décompressé sans .git avec une ancienne version v1
+        (unzipped / "studio.py").write_text("# v1\n", encoding="utf-8")
+        (unzipped / "aider" / "studio").mkdir(parents=True)
+        (unzipped / "aider" / "studio" / "bridge.py").write_text("# bridge v1\n", encoding="utf-8")
+
+        with mock.patch("aider.studio.bridge.DEFAULT_APP_GITHUB_URL", str(bare_origin)):
+            zip_bridge = AiderStudioBridge(
+                root=str(unzipped),
+                settings_path=work / "zip-settings.json",
+            )
+            self.assertEqual(zip_bridge._display_project_name(), "BOITIER-CODE")
+            self.assertTrue(zip_bridge.is_git_repo())
+            self.assertEqual(zip_bridge.get_current_branch(), "main")
+            pull_res = zip_bridge.pull_from_github()
+            self.assertTrue(pull_res["ok"])
+            self.assertEqual((unzipped / "studio.py").read_text(encoding="utf-8"), "# v2\n")
+
 
 if __name__ == "__main__":
     unittest.main()
