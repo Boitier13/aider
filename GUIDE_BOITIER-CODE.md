@@ -4,16 +4,17 @@ Bienvenue dans **BOITIER-CODE**, votre application française de création et de
 
 ---
 
-## 1. Démarrer l'application sur votre PC Windows 10 (2 modes au choix en parallèle !)
+## 1. Démarrer l'application sur votre PC Windows 10 (`.exe` sans fenêtre noire + fichiers `.bat` conservés)
 
-Vous disposez des **2 modes d'ouverture en parallèle** dans le même dossier (sans occuper d'espace disque en double, et en partageant vos mêmes clés d'IA, réglages et projets) :
+Dans votre dossier, vous disposez du **vrai lanceur Windows `BOITIER-CODE.exe`** tout en conservant les fichiers `.bat` à côté par sécurité :
 
-- **Option A — Fenêtre logicielle indépendante *(comme Visual Studio Code)* :**
-  - Double-cliquez sur **`Lancer_BOITIER-CODE.bat`** *(ou créez l'icône sur votre Bureau Windows en lançant une fois **`Creer_Raccourci_Bureau.bat`**)*.
-  - **BOITIER-CODE** s'ouvre dans **sa propre fenêtre dédiée** (sans barre d'adresse ni onglets Internet, avec son logo dans la barre des tâches).
-- **Option B — Onglet dans votre navigateur habituel :**
-  - Double-cliquez sur **`Lancer_BOITIER-CODE_Navigateur.bat`**.
-  - **BOITIER-CODE** s'ouvre directement dans un onglet classique de votre navigateur Internet.
+- **Méthode recommandée — Le vrai logiciel `BOITIER-CODE.exe` *(zéro fenêtre noire)* :**
+  - Double-cliquez directement sur **`BOITIER-CODE.exe`** (votre logo hexagonal est gravé dedans).
+  - Vous pouvez faire un **clic droit sur `BOITIER-CODE.exe` → « Épingler à la barre des tâches »** (ou lancer une fois **`Creer_Raccourci_Bureau.bat`** pour placer l'icône sur votre Bureau Windows).
+  - **BOITIER-CODE** démarre sans aucune fenêtre noire en arrière-plan et s'ouvre dans **sa propre fenêtre logicielle dédiée** (sans barre d'adresse ni onglets Internet).
+- **Fichiers `.bat` conservés en parallèle :**
+  - **`Lancer_BOITIER-CODE.bat`** : lance la fenêtre logicielle dédiée avec une console de suivi visible.
+  - **`Lancer_BOITIER-CODE_Navigateur.bat`** : ouvre **BOITIER-CODE** dans un onglet classique de votre navigateur Internet habituel.
 - *Astuce : la toute première fois uniquement, patientez 1 à 2 minutes le temps de l'installation automatique des composants.*
 
 ---
