@@ -1,5 +1,7 @@
 import base64
+import concurrent.futures
 import html.parser
+import importlib.machinery
 import io as py_io
 import json
 import mimetypes
@@ -10,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 import uuid
@@ -102,11 +105,27 @@ def _pure_python_pagerank(
     return x
 
 
+_PATHFINDER_GUARD_INSTALLED = False
+
+
 def _install_lightweight_runtime_guards() -> None:
-    """Évite le plantage NumPy 2.4+ ('cannot load module more than once per process')."""
+    """Empêche le chargement binaire de NumPy/SciPy sans polluer sys.modules."""
+    global _PATHFINDER_GUARD_INSTALLED
     for heavy_mod in ("numpy", "scipy"):
-        if sys.modules.get(heavy_mod) is None:
-            sys.modules[heavy_mod] = None  # type: ignore[assignment]
+        if heavy_mod in sys.modules and sys.modules[heavy_mod] is None:
+            del sys.modules[heavy_mod]
+
+    if not _PATHFINDER_GUARD_INSTALLED:
+        orig_find_spec = importlib.machinery.PathFinder.find_spec
+
+        def _filtered_find_spec(fullname, path=None, target=None):
+            if fullname.split(".", 1)[0] in ("numpy", "scipy"):
+                return None
+            return orig_find_spec(fullname, path, target)
+
+        importlib.machinery.PathFinder.find_spec = _filtered_find_spec  # type: ignore[assignment]
+        _PATHFINDER_GUARD_INSTALLED = True
+
     try:
         import networkx as nx
 
@@ -558,6 +577,11 @@ class AiderStudioBridge:
         self._coder_io = None
         self._engine_error: Optional[str] = None
         self._github_account_cache: Optional[Dict] = None
+        self._state_seq: int = 0
+        self._state_snapshot_cache: Optional[Dict] = None
+        if self._sanitize_stored_api_keys():
+            self._save_settings()
+        self._apply_env_keys()
         self._record_recent_project(self.root)
 
         self.messages: List[Dict] = [self._welcome_message()]
@@ -700,11 +724,63 @@ class AiderStudioBridge:
         self.settings["recent_projects"] = updated[:10]
         self._save_settings()
 
+    EXPECTED_KEY_PREFIXES = {
+        "groq": "gsk_",
+        "gemini": "AIza",
+        "openrouter": "sk-or-",
+        "nvidia": "nvapi-",
+        "anthropic": "sk-ant-",
+    }
+
+    def _clean_single_key(self, raw_val: str) -> str:
+        val = (raw_val or "").strip().strip('"').strip("'").strip()
+        if val.lower().startswith("bearer "):
+            val = val[7:].strip()
+        return val
+
+    def _sanitize_stored_api_keys(self) -> List[str]:
+        """Nettoie les clés polluées par le gestionnaire de mots de passe du navigateur."""
+        stored = self.settings.get("api_keys")
+        if not isinstance(stored, dict):
+            return []
+        cleaned_provs: List[str] = []
+        for prov in list(stored.keys()):
+            stored[prov] = self._clean_single_key(str(stored.get(prov, "")))
+
+        cf_vals = {
+            v
+            for v in (
+                stored.get("cloudflare", ""),
+                stored.get("cloudflare_account_id", ""),
+            )
+            if v
+        }
+        if cf_vals:
+            for prov, env_var in PROVIDER_ENV_MAP.items():
+                if prov in ("cloudflare", "cloudflare_account_id"):
+                    continue
+                cur = stored.get(prov, "")
+                if cur and cur in cf_vals:
+                    stored.pop(prov, None)
+                    os.environ.pop(env_var, None)
+                    cleaned_provs.append(prov)
+        self.settings["api_keys"] = stored
+        return cleaned_provs
+
+    def _key_format_warning(self, prov: str, val: str) -> str:
+        if not val or prov in NON_SECRET_PROVIDER_FIELDS:
+            return ""
+        expected = self.EXPECTED_KEY_PREFIXES.get(prov)
+        if expected and not val.startswith(expected):
+            label = PROVIDER_LABELS.get(prov, prov)
+            return f"Une clé {label} commence habituellement par « {expected} »"
+        return ""
+
     def _apply_env_keys(self) -> None:
         keys = self.settings.get("api_keys", {})
         if isinstance(keys, dict):
             for provider, env_var in PROVIDER_ENV_MAP.items():
-                val = keys.get(provider, "").strip()
+                val = self._clean_single_key(str(keys.get(provider, "")))
                 if val:
                     os.environ[env_var] = val
 
@@ -1066,20 +1142,22 @@ class AiderStudioBridge:
             stored = dict(self.settings.get("api_keys", {}))
             for provider, env_var in PROVIDER_ENV_MAP.items():
                 if provider in api_keys:
-                    new_val = str(api_keys[provider]).strip()
-                    if new_val and not new_val.startswith("••••"):
-                        stored[provider] = new_val
-                        os.environ[env_var] = new_val
-                    elif new_val == "":
+                    raw_in = str(api_keys[provider]).strip()
+                    if raw_in and not raw_in.startswith("••••"):
+                        clean_val = self._clean_single_key(raw_in)
+                        stored[provider] = clean_val
+                        os.environ[env_var] = clean_val
+                    elif raw_in == "":
                         stored.pop(provider, None)
                         os.environ.pop(env_var, None)
             self.settings["api_keys"] = stored
+            self._sanitize_stored_api_keys()
 
         # Si le modèle actuel n'a pas de clé, bascule automatiquement sur le 1er service configuré
         cur_prov = self._provider_for_model(self.model_name)
-        if not self._has_key_for_provider(cur_prov):
+        if not self._is_provider_ready(cur_prov):
             for item in DEFAULT_MODELS:
-                if self._has_key_for_provider(item["provider"]):
+                if self._is_provider_ready(item["provider"]):
                     self.model_name = item["id"]
                     self.settings["model"] = self.model_name
                     break
@@ -1087,6 +1165,118 @@ class AiderStudioBridge:
         self._save_settings()
         self._stash_coder_history()
         return {"ok": True}
+
+    def _friendly_ai_error_fr(self, raw_err: str, prov_slug: Optional[str] = None) -> str:
+        prov = prov_slug or self._provider_for_model(self.model_name) or ""
+        label = PROVIDER_LABELS.get(prov, prov or "l'IA sélectionnée")
+        low = (raw_err or "").lower()
+        if any(
+            k in low
+            for k in (
+                "401",
+                "invalid_api_key",
+                "api key not valid",
+                "authentication",
+                "unauthorized",
+                "invalid api key",
+                "incorrect api key",
+            )
+        ):
+            prefix = self.EXPECTED_KEY_PREFIXES.get(prov, "")
+            hint = f" (elle doit commencer par `{prefix}`)" if prefix else ""
+            return (
+                f"La clé enregistrée pour **{label}** a été refusée par le service{hint}.\n\n"
+                f"Ouvrez **Réglages**, videz le champ **{label}**, collez votre clé **{label}** "
+                "puis cliquez sur **Enregistrer**."
+            )
+        if any(
+            k in low
+            for k in ("429", "rate_limit", "ratelimit", "quota", "resource_exhausted")
+        ):
+            return (
+                f"Le service **{label}** a atteint sa limite gratuite momentanée.\n\n"
+                "Patientez une minute ou sélectionnez un autre service d'IA dans le menu en haut."
+            )
+        if any(k in low for k in ("404", "not_found", "decommissioned", "does not exist")):
+            return (
+                f"Ce modèle n'est momentanément pas disponible chez **{label}**.\n\n"
+                "Choisissez une autre variante dans le menu des modèles en haut."
+            )
+        return (
+            f"Le service **{label}** n'a pas pu répondre : {raw_err}\n\n"
+            "Vérifiez votre clé dans **Réglages** (bouton *Tester mes clés*)."
+        )
+
+    def test_configured_providers(self) -> Dict:
+        """Vérifie en direct chacune des clés d'IA configurées dans Réglages."""
+        try:
+            import litellm
+        except ImportError:
+            return {"ok": False, "error": "Composants internes non installés.", "results": {}}
+
+        targets: List[Tuple[str, str]] = []
+        seen = set()
+        for item in DEFAULT_MODELS:
+            prov = item["provider"]
+            if prov in seen or not self._is_provider_ready(prov):
+                continue
+            seen.add(prov)
+            targets.append((prov, item["id"]))
+
+        if not targets:
+            return {
+                "ok": True,
+                "results": {},
+                "summary": "Aucune clé d'IA configurée pour le moment.",
+            }
+
+        def _probe(pair: Tuple[str, str]) -> Tuple[str, Dict]:
+            prov, mod_id = pair
+            label = PROVIDER_LABELS.get(prov, prov)
+            try:
+                kwargs: Dict = {
+                    "messages": [{"role": "user", "content": "Dis OK"}],
+                    "max_tokens": 6,
+                    "timeout": 12,
+                }
+                if mod_id.startswith("modelscope/"):
+                    kwargs["model"] = "openai/" + mod_id[len("modelscope/") :]
+                    kwargs["api_base"] = "https://api-inference.modelscope.cn/v1"
+                    kwargs["api_key"] = os.environ.get("MODELSCOPE_API_KEY", "")
+                else:
+                    kwargs["model"] = mod_id
+                litellm.completion(**kwargs)
+                return prov, {"ok": True, "label": label, "detail": "Opérationnel"}
+            except Exception as exc:
+                low = str(exc).lower()
+                if any(
+                    k in low
+                    for k in (
+                        "401",
+                        "invalid_api_key",
+                        "api key not valid",
+                        "authentication",
+                        "unauthorized",
+                    )
+                ):
+                    reason = "Clé refusée — vérifiez et recollez votre clé"
+                elif any(k in low for k in ("429", "rate_limit", "quota", "resource_exhausted")):
+                    reason = "Clé reconnue (quota gratuit momentanément plein)"
+                else:
+                    reason = f"Erreur ({str(exc)[:70]})"
+                return prov, {"ok": False, "label": label, "detail": reason}
+
+        results: Dict[str, Dict] = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
+            for prov, info in pool.map(_probe, targets):
+                results[prov] = info
+
+        ok_count = sum(1 for r in results.values() if r["ok"])
+        return {
+            "ok": True,
+            "results": results,
+            "summary": f"{ok_count} service(s) opérationnel(s) sur {len(results)} testé(s).",
+        }
 
     def clear_chat(self) -> Dict:
         if self._coder is not None:
@@ -1467,7 +1657,7 @@ class AiderStudioBridge:
         elif self.model_name.startswith(("nvidia_nim/", "cloudflare/", "mistral/", "codestral/")):
             main_model = models.Model(self.model_name, weak_model=self.model_name)
         else:
-            main_model = models.Model(self.model_name)
+            main_model = models.Model(self.model_name, weak_model=self.model_name)
 
         if self._is_vision_model(self.model_name):
             main_model.info = {**(main_model.info or {}), "supports_vision": True}
@@ -1908,7 +2098,13 @@ class AiderStudioBridge:
                         self.model_name = original_model_name
 
                 if not reply_text.strip() and self._coder_io and self._coder_io.captured_notices:
-                    reply_text = "\n".join(self._coder_io.captured_notices[-4:])
+                    raw_notices = "\n".join(self._coder_io.captured_notices[-4:])
+                    if self._coder_io.captured_errors:
+                        reply_text = self._friendly_ai_error_fr(
+                            "\n".join(self._coder_io.captured_errors[-2:])
+                        )
+                    else:
+                        reply_text = raw_notices
                 prefix_notes = fallback_note or vision_note
                 if prefix_notes and reply_text:
                     reply_text = prefix_notes + reply_text
@@ -1945,11 +2141,8 @@ class AiderStudioBridge:
             except Exception as exc:
                 err_reply = {
                     "role": "assistant",
-                    "content": (
-                    "Une erreur est survenue lors de la communication avec l'IA : "
-                    f"{exc}\n\n"
-                    "Vérifiez votre clé d'accès ou le modèle choisi dans **Réglages**."
-                    ),
+                    "content": self._friendly_ai_error_fr(str(exc)),
+                    "needs_setup": "api_key",
                 }
                 self.messages.append(err_reply)
                 return {"ok": True, "reply": err_reply}
@@ -2499,8 +2692,43 @@ class AiderStudioBridge:
             "html_files": html_candidates[:25],
         }
 
-    def get_state(self) -> Dict:
-        all_files = self.list_project_files()
+    def get_state(self, use_cache: bool = False) -> Dict:
+        now = time.monotonic()
+        root_key = str(self.root)
+        cached = self._state_snapshot_cache
+        if (
+            use_cache
+            and cached is not None
+            and cached.get("root_key") == root_key
+            and (now - cached.get("ts", 0.0)) < 8.0
+        ):
+            all_files = cached["all_files"]
+            is_git = cached["is_git"]
+            branch = cached["branch"]
+            diff_data = cached["diff"]
+            commits_data = cached["commits"]
+            github_data = cached["github"]
+            preview_data = cached["preview"]
+        else:
+            all_files = self.list_project_files()
+            is_git = self.is_git_repo()
+            branch = self.get_current_branch()
+            diff_data = self.get_diff_summary()
+            commits_data = self.get_recent_commits()
+            github_data = self.get_github_summary()
+            preview_data = self.get_preview_info()
+            self._state_snapshot_cache = {
+                "root_key": root_key,
+                "ts": now,
+                "all_files": all_files,
+                "is_git": is_git,
+                "branch": branch,
+                "diff": diff_data,
+                "commits": commits_data,
+                "github": github_data,
+                "preview": preview_data,
+            }
+
         file_items = []
         for f in all_files:
             if f in self.editable_files:
@@ -2519,13 +2747,16 @@ class AiderStudioBridge:
             providers[prov] = {
                 "configured": bool(val),
                 "masked": val if is_non_secret else mask_key(val),
+                "warning": self._key_format_warning(prov, val),
             }
 
+        self._state_seq += 1
         return {
+            "state_seq": self._state_seq,
             "project_name": self._display_project_name(),
-            "project_path": str(self.root),
-            "is_git_repo": self.is_git_repo(),
-            "branch": self.get_current_branch(),
+            "project_path": root_key,
+            "is_git_repo": is_git,
+            "branch": branch,
             "engine_installed": self.check_aider_engine_installed(),
             "has_api_key": self.has_any_api_key(),
             "mode": self.mode,
@@ -2546,8 +2777,8 @@ class AiderStudioBridge:
             "readonly_count": len(self.readonly_files),
             "pending_uploads": self.pending_uploads,
             "messages": self.messages,
-            "diff": self.get_diff_summary(),
-            "commits": self.get_recent_commits(),
-            "github": self.get_github_summary(),
-            "preview": self.get_preview_info(),
+            "diff": diff_data,
+            "commits": commits_data,
+            "github": github_data,
+            "preview": preview_data,
         }

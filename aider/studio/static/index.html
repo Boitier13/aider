@@ -40,7 +40,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=16" />
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 </head>
 <body>
 
@@ -76,8 +76,10 @@
     <!-- Choix du mode de travail : 2 boutons clairs -->
     <div class="mode-switcher" role="tablist" aria-label="Mode de travail">
       <button
+        type="button"
         class="mode-btn active"
         data-mode="code"
+        onpointerdown="if(event.button===0) changeMode('code')"
         onclick="changeMode('code')"
         title="Agir sur le projet : crée ou modifie vos fichiers (avec réflexion approfondie automatique)"
       >
@@ -88,8 +90,10 @@
         <span>Construire / Modifier</span>
       </button>
       <button
+        type="button"
         class="mode-btn"
         data-mode="ask"
+        onpointerdown="if(event.button===0) changeMode('ask')"
         onclick="changeMode('ask')"
         title="Parler sans rien modifier : explique, conseille et répond à vos questions en toute sécurité"
       >
@@ -698,54 +702,66 @@
       </label>
 
       <hr style="border:none; border-top:1px solid var(--border); margin:4px 0;" />
-      <p style="font-size:12.5px; color:var(--text-muted);">
-        <strong>Services d'IA intégrés</strong> (clés enregistrées localement sur votre ordinateur, jamais envoyées sur GitHub) :
-      </p>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <p style="font-size:12.5px; color:var(--text-muted); margin:0;">
+          <strong>Services d'IA intégrés</strong> <em>(conservés uniquement sur votre PC)</em> :
+        </p>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn-small" id="btnToggleRevealKeys" onclick="toggleRevealKeys()">
+            Afficher les clés
+          </button>
+          <button type="button" class="btn-small" id="btnTestKeys" onclick="testConfiguredKeys()">
+            Tester mes clés configurées
+          </button>
+        </div>
+      </div>
+
+      <div id="keyTestResults" class="key-test-results hidden"></div>
 
       <div class="form-group">
-        <label for="keyGroq">1. Clé Groq</label>
-        <input type="password" id="keyGroq" placeholder="gsk_..." autocomplete="new-password" />
+        <label for="keyGroq">1. Clé Groq <span class="key-hint" id="hint_groq"></span></label>
+        <input type="text" class="secret-key-input" id="keyGroq" placeholder="gsk_..." autocomplete="off" spellcheck="false" data-lpignore="true" />
       </div>
 
       <div class="form-group">
-        <label for="keyGemini">2. Clé Google Gemini</label>
-        <input type="password" id="keyGemini" placeholder="AIza..." autocomplete="new-password" />
+        <label for="keyGemini">2. Clé Google Gemini <span class="key-hint" id="hint_gemini"></span></label>
+        <input type="text" class="secret-key-input" id="keyGemini" placeholder="AIza..." autocomplete="off" spellcheck="false" data-lpignore="true" />
       </div>
 
       <div class="form-group">
-        <label for="keyModelscope">3. Clé ModelScope</label>
-        <input type="password" id="keyModelscope" placeholder="ms-..." autocomplete="new-password" />
+        <label for="keyModelscope">3. Clé ModelScope <span class="key-hint" id="hint_modelscope"></span></label>
+        <input type="text" class="secret-key-input" id="keyModelscope" placeholder="ms-..." autocomplete="off" spellcheck="false" data-lpignore="true" />
       </div>
 
       <div class="form-row">
         <div class="form-group">
-          <label for="keyCloudflare">4. Clé Cloudflare Workers AI</label>
-          <input type="password" id="keyCloudflare" placeholder="Clé API Cloudflare..." autocomplete="new-password" />
+          <label for="keyCloudflare">4. Clé Cloudflare Workers AI <span class="key-hint" id="hint_cloudflare"></span></label>
+          <input type="text" class="secret-key-input" id="keyCloudflare" placeholder="Clé API Cloudflare..." autocomplete="off" spellcheck="false" data-lpignore="true" />
         </div>
         <div class="form-group">
           <label for="keyCloudflareAccountId">Account ID Cloudflare</label>
-          <input type="text" id="keyCloudflareAccountId" name="cf_acc_identifier" placeholder="Ex: 8a1b2c3d4e..." autocomplete="off" />
+          <input type="text" id="keyCloudflareAccountId" name="cf_acc_identifier" placeholder="Ex: 8a1b2c3d4e..." autocomplete="off" spellcheck="false" data-lpignore="true" />
         </div>
       </div>
 
       <div class="form-group">
-        <label for="keyOpenrouter">5. Clé OpenRouter (modèles gratuits inclus)</label>
-        <input type="password" id="keyOpenrouter" placeholder="sk-or-..." autocomplete="new-password" />
+        <label for="keyOpenrouter">5. Clé OpenRouter (modèles gratuits inclus) <span class="key-hint" id="hint_openrouter"></span></label>
+        <input type="text" class="secret-key-input" id="keyOpenrouter" placeholder="sk-or-..." autocomplete="off" spellcheck="false" data-lpignore="true" />
       </div>
 
       <div class="form-group">
-        <label for="keyNvidia">6. Clé NVIDIA AI (NVIDIA NIM)</label>
-        <input type="password" id="keyNvidia" placeholder="nvapi-..." autocomplete="new-password" />
+        <label for="keyNvidia">6. Clé NVIDIA AI (NVIDIA NIM) <span class="key-hint" id="hint_nvidia"></span></label>
+        <input type="text" class="secret-key-input" id="keyNvidia" placeholder="nvapi-..." autocomplete="off" spellcheck="false" data-lpignore="true" />
       </div>
 
       <div class="form-row">
         <div class="form-group">
-          <label for="keyMistral">7a. Clé Mistral Studio (Plan gratuit « Experiment » : Devstral / Codestral)</label>
-          <input type="password" id="keyMistral" placeholder="Clé Mistral Studio..." autocomplete="new-password" />
+          <label for="keyMistral">7a. Clé Mistral Studio (Plan gratuit « Experiment » : Devstral / Codestral) <span class="key-hint" id="hint_mistral"></span></label>
+          <input type="text" class="secret-key-input" id="keyMistral" placeholder="Clé Mistral Studio..." autocomplete="off" spellcheck="false" data-lpignore="true" />
         </div>
         <div class="form-group">
-          <label for="keyCodestral">7b. Clé dédiée Mistral Codestral (Quota gratuit séparé)</label>
-          <input type="password" id="keyCodestral" placeholder="Clé Codestral..." autocomplete="new-password" />
+          <label for="keyCodestral">7b. Clé dédiée Mistral Codestral (Quota gratuit séparé) <span class="key-hint" id="hint_codestral"></span></label>
+          <input type="text" class="secret-key-input" id="keyCodestral" placeholder="Clé Codestral..." autocomplete="off" spellcheck="false" data-lpignore="true" />
         </div>
       </div>
 
@@ -755,16 +771,16 @@
         </summary>
         <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
           <div class="form-group">
-            <label for="keyAnthropic">Clé Anthropic (Claude)</label>
-            <input type="password" id="keyAnthropic" placeholder="sk-ant-..." autocomplete="new-password" />
+            <label for="keyAnthropic">Clé Anthropic (Claude) <span class="key-hint" id="hint_anthropic"></span></label>
+            <input type="text" class="secret-key-input" id="keyAnthropic" placeholder="sk-ant-..." autocomplete="off" spellcheck="false" data-lpignore="true" />
           </div>
           <div class="form-group">
-            <label for="keyOpenai">Clé OpenAI (ChatGPT)</label>
-            <input type="password" id="keyOpenai" placeholder="sk-..." autocomplete="new-password" />
+            <label for="keyOpenai">Clé OpenAI (ChatGPT) <span class="key-hint" id="hint_openai"></span></label>
+            <input type="text" class="secret-key-input" id="keyOpenai" placeholder="sk-..." autocomplete="off" spellcheck="false" data-lpignore="true" />
           </div>
           <div class="form-group">
-            <label for="keyDeepseek">Clé DeepSeek</label>
-            <input type="password" id="keyDeepseek" placeholder="sk-..." autocomplete="new-password" />
+            <label for="keyDeepseek">Clé DeepSeek <span class="key-hint" id="hint_deepseek"></span></label>
+            <input type="text" class="secret-key-input" id="keyDeepseek" placeholder="sk-..." autocomplete="off" spellcheck="false" data-lpignore="true" />
           </div>
         </div>
       </details>
@@ -970,11 +986,14 @@
 
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <input
-            type="password"
+            type="text"
+            class="secret-key-input"
             id="ghTokenInput"
             style="flex:1; min-width:210px; padding:8px 10px; border-radius:8px; border:1px solid var(--border); background:var(--bg-input);"
             placeholder="ghp_... ou github_pat_..."
-            autocomplete="new-password"
+            autocomplete="off"
+            spellcheck="false"
+            data-lpignore="true"
           />
           <button class="btn-primary" id="ghConnectBtn" onclick="connectGithubToken()">
             Connecter le compte
@@ -998,6 +1017,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="/static/app.js?v=16"></script>
+  <script src="/static/app.js?v=17"></script>
 </body>
 </html>
