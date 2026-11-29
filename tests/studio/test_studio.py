@@ -12,7 +12,11 @@ from aider.studio.github_sync import (
     parse_github_remote,
     scrub_secrets,
 )
-from aider.studio.server import create_server
+from aider.studio.server import (
+    _is_studio_already_running,
+    create_server,
+    open_studio_ui,
+)
 
 
 class TestAiderStudio(unittest.TestCase):
@@ -378,6 +382,43 @@ class TestAiderStudio(unittest.TestCase):
         self.assertEqual(parsed[0]["file"], "demo.py")
         self.assertEqual(parsed[0]["added"], 1)
         self.assertEqual(parsed[0]["removed"], 1)
+
+    def test_standalone_app_window_and_manifest(self):
+        from unittest import mock
+
+        with urllib.request.urlopen(self.base_url + "/static/manifest.json", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            manifest = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(manifest["name"], "BOITIER-CODE")
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertNotIn("aider", json.dumps(manifest).lower())
+
+        for icon_path in ("/static/logo.ico", "/favicon.ico"):
+            with urllib.request.urlopen(self.base_url + icon_path, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Content-Type"), "image/x-icon")
+                ico_bytes = resp.read()
+                self.assertEqual(ico_bytes[:4], b"\x00\x00\x01\x00")
+
+        self.assertTrue(_is_studio_already_running("127.0.0.1", self.port))
+
+        with mock.patch(
+            "aider.studio.server.find_desktop_app_browser",
+            return_value="/fake/msedge.exe",
+        ), mock.patch("aider.studio.server.subprocess.Popen") as popen_mock:
+            mode = open_studio_ui("http://127.0.0.1:8765", app_mode=True)
+            self.assertEqual(mode, "app")
+            called_cmd = popen_mock.call_args[0][0]
+            self.assertEqual(called_cmd[0], "/fake/msedge.exe")
+            self.assertIn("--app=http://127.0.0.1:8765", called_cmd)
+
+        with mock.patch(
+            "aider.studio.server.find_desktop_app_browser",
+            return_value=None,
+        ), mock.patch("aider.studio.server.webbrowser.open") as wb_mock:
+            mode_fb = open_studio_ui("http://127.0.0.1:8765", app_mode=True)
+            self.assertEqual(mode_fb, "browser")
+            wb_mock.assert_called_once_with("http://127.0.0.1:8765")
 
 
 if __name__ == "__main__":

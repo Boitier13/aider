@@ -81,10 +81,21 @@ async function apiPost(path, payload) {
   return res.json();
 }
 
+const THEME_WINDOW_COLORS = {
+  "vscode-dark": "#181818",
+  "vscode-light": "#f8f8f8",
+  light: "#ffffff",
+  dark: "#141720",
+};
+
 function applyAppearance(theme, font, persistLocal = true) {
   const html = document.documentElement;
   if (VALID_THEMES.includes(theme)) {
     html.setAttribute("data-theme", theme);
+    const metaTheme = document.getElementById("metaThemeColor");
+    if (metaTheme) {
+      metaTheme.setAttribute("content", THEME_WINDOW_COLORS[theme] || "#181818");
+    }
     const modalTheme = document.getElementById("modalThemeSelect");
     if (modalTheme) modalTheme.value = theme;
     const sbTheme = document.getElementById("sbThemeText");

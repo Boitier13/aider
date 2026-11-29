@@ -1,7 +1,10 @@
 import argparse
 import json
 import mimetypes
+import os
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -21,6 +24,8 @@ MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".ico": "image/x-icon",
@@ -175,6 +180,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
         if path in ("/", "/index.html"):
             self._serve_static("index.html")
+            return
+
+        if path == "/favicon.ico":
+            self._serve_static("logo.ico")
             return
 
         if path.startswith("/static/"):
@@ -368,6 +377,82 @@ def _find_available_port(host: str, preferred_port: int) -> int:
             return sock.getsockname()[1]
 
 
+def find_desktop_app_browser() -> Optional[str]:
+    """Détecte Edge, Chrome ou Brave pour ouvrir BOITIER-CODE en fenêtre logicielle dédiée."""
+    candidates = []
+    if os.name == "nt":
+        env_roots = [
+            os.environ.get("ProgramFiles(x86)", ""),
+            os.environ.get("ProgramFiles", ""),
+            os.environ.get("LOCALAPPDATA", ""),
+        ]
+        rel_binaries = (
+            r"Microsoft\Edge\Application\msedge.exe",
+            r"Google\Chrome\Application\chrome.exe",
+            r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        )
+        for root_dir in env_roots:
+            if not root_dir:
+                continue
+            for rel in rel_binaries:
+                exe_path = Path(root_dir) / rel
+                if exe_path.is_file():
+                    candidates.append(str(exe_path))
+
+    for cmd_name in (
+        "msedge",
+        "microsoft-edge",
+        "chrome",
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "brave",
+        "brave-browser",
+    ):
+        found = shutil.which(cmd_name)
+        if found:
+            candidates.append(found)
+
+    return candidates[0] if candidates else None
+
+
+def open_studio_ui(url: str, app_mode: bool = True) -> str:
+    """Ouvre l'interface en mode fenêtre dédiée (sans barre d'adresse), sinon dans le navigateur."""
+    if app_mode:
+        browser_exe = find_desktop_app_browser()
+        if browser_exe:
+            try:
+                subprocess.Popen(
+                    [browser_exe, f"--app={url}", "--window-size=1360,860"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return "app"
+            except Exception:
+                pass
+    webbrowser.open(url)
+    return "browser"
+
+
+def _is_studio_already_running(host: str, port: int) -> bool:
+    """Vérifie si une instance locale de BOITIER-CODE écoute déjà sur ce port."""
+    if port <= 0:
+        return False
+    check_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    try:
+        req = urllib.request.Request(
+            f"http://{check_host}:{port}/api/state",
+            headers={"Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=0.8) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8"))
+            return isinstance(data, dict) and "providers" in data and "project_name" in data
+    except Exception:
+        return False
+
+
 def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -384,26 +469,32 @@ def launch_studio(
     port: int = 8765,
     open_browser: bool = True,
     root: Optional[str] = None,
+    app_mode: bool = True,
 ) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
 
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    if open_browser and _is_studio_already_running(host, port):
+        existing_url = f"http://{display_host}:{port}"
+        open_studio_ui(existing_url, app_mode=app_mode)
+        return 0
+
     server = create_server(host=host, port=port, root=root)
     bound_port = server.server_address[1]
-    display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     url = f"http://{display_host}:{bound_port}"
 
     print("=" * 60)
     print("  BOITIER-CODE est démarré.")
     print(f"  Projet actif  : {server.bridge._display_project_name()}")
-    print(f"  Adresse web   : {url}")
+    print(f"  Adresse locale: {url}")
     print("  Appuyez sur Ctrl+C pour arrêter l'application.")
     print("=" * 60, flush=True)
 
     if open_browser:
-        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.4, lambda: open_studio_ui(url, app_mode=app_mode)).start()
 
     try:
         server.serve_forever()
@@ -416,7 +507,7 @@ def launch_studio(
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="Lance l'interface web française BOITIER-CODE."
+        description="Lance l'application française BOITIER-CODE."
     )
     parser.add_argument(
         "--host",
@@ -427,12 +518,17 @@ def main(argv=None) -> int:
         "--port",
         type=int,
         default=8765,
-        help="Port du serveur web (défaut: 8765)",
+        help="Port du serveur local (défaut: 8765)",
     )
     parser.add_argument(
         "--no-browser",
         action="store_true",
-        help="Ne pas ouvrir automatiquement le navigateur",
+        help="Ne pas ouvrir automatiquement la fenêtre de l'application",
+    )
+    parser.add_argument(
+        "--browser-tab",
+        action="store_true",
+        help="Ouvrir dans un onglet classique du navigateur au lieu de la fenêtre dédiée",
     )
     parser.add_argument(
         "--root",
@@ -445,6 +541,7 @@ def main(argv=None) -> int:
         port=args.port,
         open_browser=not args.no_browser,
         root=args.root,
+        app_mode=not args.browser_tab,
     )
 
 

@@ -1,20 +1,24 @@
 # Guide rapide — BOITIER-CODE (Windows 10)
 
-Bienvenue dans **BOITIER-CODE**, votre espace de création et de modification d'applications en français, sans ligne de commande, au design inspiré de **Visual Studio Code**.
+Bienvenue dans **BOITIER-CODE**, votre application française de création et de modification de projets sans ligne de commande, au design inspiré de **Visual Studio Code**.
 
 ---
 
-## 1. Démarrer l'application sur votre PC Windows 10
+## 1. Démarrer l'application sur votre PC Windows 10 (2 modes au choix en parallèle !)
 
-1. Ouvrez le dossier de **BOITIER-CODE** sur votre ordinateur.
-2. Double-cliquez simplement sur le fichier **`Lancer_BOITIER-CODE.bat`**.
-   - **La toute première fois :** une fenêtre prépare automatiquement les composants nécessaires (patientez 1 à 2 minutes).
-   - **Toutes les fois suivantes :** l'application s'ouvre directement en **1 seconde** dans votre navigateur habituel.
-3. Gardez la petite fenêtre noire ouverte en arrière-plan tant que vous travaillez.
+Vous disposez des **2 modes d'ouverture en parallèle** dans le même dossier (sans occuper d'espace disque en double, et en partageant vos mêmes clés d'IA, réglages et projets) :
+
+- **Option A — Fenêtre logicielle indépendante *(comme Visual Studio Code)* :**
+  - Double-cliquez sur **`Lancer_BOITIER-CODE.bat`** *(ou créez l'icône sur votre Bureau Windows en lançant une fois **`Creer_Raccourci_Bureau.bat`**)*.
+  - **BOITIER-CODE** s'ouvre dans **sa propre fenêtre dédiée** (sans barre d'adresse ni onglets Internet, avec son logo dans la barre des tâches).
+- **Option B — Onglet dans votre navigateur habituel :**
+  - Double-cliquez sur **`Lancer_BOITIER-CODE_Navigateur.bat`**.
+  - **BOITIER-CODE** s'ouvre directement dans un onglet classique de votre navigateur Internet.
+- *Astuce : la toute première fois uniquement, patientez 1 à 2 minutes le temps de l'installation automatique des composants.*
 
 ---
 
-## 2. Choisir votre thème (BOITIER-CODE ou VS Code) et vos clés d'IA
+## 2. Choisir votre thème (VS Code ou BOITIER-CODE) et vos clés d'IA
 
 1. Cliquez sur **Réglages** (en haut à droite ou via l'icône d'engrenage en bas à gauche).
 2. Choisissez votre **Apparence visuelle** parmi **4 thèmes** et votre **police d'écriture** (*Style VS Code — Segoe UI* activée par défaut) :
@@ -37,8 +41,8 @@ Bienvenue dans **BOITIER-CODE**, votre espace de création et de modification d'
 
 ## 3. Les 2 modes de travail et les repères visuels
 
-- **Construire / Modifier :** l'IA crée ou modifie directement les fichiers cochés dans l'explorateur par dossiers à gauche, sauvegarde chaque étape, et réfléchit automatiquement en profondeur sur les gros chantiers.
-- **Discuter / Question :** vous discutez librement et demandez conseil en français avec la garantie à 100 % qu'aucun fichier ne sera modifié.
+- **Construire / Modifier *(Bleu)* :** l'IA crée ou modifie directement les fichiers cochés dans l'explorateur par dossiers à gauche, sauvegarde chaque étape, et réfléchit automatiquement en profondeur sur les gros chantiers.
+- **Discuter / Question *(Vert émeraude)* :** vous discutez librement et demandez conseil en français avec la garantie à 100 % qu'aucun fichier ne sera modifié.
 - **Barre verticale à l'extrême gauche :** un clic sur la première icône déplie ou replie la colonne des fichiers pour agrandir votre espace.
 - **Fine barre d'état tout en bas :** purement informative, elle indique en un coup d'œil la branche GitHub, le projet actif, le nombre de fichiers cochés, l'état de l'IA (*Prêt* / *Réflexion en cours*) et le thème actif.
 
